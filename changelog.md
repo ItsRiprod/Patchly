@@ -1,3 +1,7 @@
+# [v3.7.1]
+- Rotates keys so they are valid, and hytalepublisher fails CI if you re-publish an asset. Is literally the exact same as 7.0 lol
+
+
 # [v3.7.0]
 
 - New `*` key: apply one value to every child. `"*": {...}` inside an object reaches every key of that object, and `"Key*": {...}` reaches every key of `Key` when it is an object or every element when it is an array. The value is a normal patch applied once per child, so `+`, `~`, `?`, `#`, `$Import`, `$Requires` and nested `*` all work inside it. It only reaches children of the same kind (an object value reaches objects, a plain value reaches plain values, an array value reaches arrays), so it never changes a child's type. A named key in the same patch wins over `*`, and children that the same patch adds get the `*` value underneath their own keys. A missing or empty target does nothing.
