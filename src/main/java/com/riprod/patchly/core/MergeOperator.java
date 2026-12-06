@@ -13,6 +13,10 @@ public interface MergeOperator {
 
     int phase();
 
+    default boolean allowsEmptyBaseKey() {
+        return false;
+    }
+
     void apply(@Nonnull JsonObject target, @Nonnull String baseKey,
                @Nonnull JsonElement patchValue, @Nonnull MergeContext ctx);
 

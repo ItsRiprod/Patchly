@@ -95,6 +95,18 @@ Within a folder, a sibling `.patch` overrides the `.batch` body at equal priorit
 - A `.batch` decorates targets, it never creates one. If no `.patch` or `.put` produces the asset, the batch contributes nothing to it. To create assets conditionally, put a `.put` in the folder.
 - `.vars` are exempt from batch gating. A gated folder still contributes its variable scopes, so a patch elsewhere referencing `$Scope.Name` cannot break just because an unrelated mod is missing.
 
+## Changing every child with `*`
+
+When the same change belongs in every entry of an object or every element of an array, write it once with `*`:
+
+```json
+{ "BlockType": { "State": { "Definitions*": {
+  "Particles~": [ { "TargetNodeName": "Sign", "PositionOffset": { "Z": 0.08 } } ]
+} } } }
+```
+
+`"Key*": {...}` reaches every key of `Key` (or every element when `Key` is an array), and `"*": {...}` inside an object reaches every key of that object. The value is a normal patch applied once per child, and it only reaches children of the same type, so `"Stats*": 0` zeroes the numbers in `Stats` and leaves nested objects alone. A key you name in the same patch wins over `*`, and entries the same patch adds get the `*` value underneath their own. Pair it with a `.batch` that declares the entries once and each target's patch shrinks to one block. See [Every Child With *](Each-Key).
+
 ## Reusing a template with `$Import`
 
 When several assets share a chunk of configuration, define it once and `$Import` it instead of copy-pasting. The imported asset is layered in as a base; your own keys override it:
@@ -172,7 +184,7 @@ Higher `$Priority` applies last and wins on conflicting fields. Lower-priority `
 
 ## Deriving values with `.vars` and `#`
 
-When many assets share numbers, define them once in a `.vars` file and compute per-asset values with a `#` key instead of hardcoding. A `.vars` holds plain numbers and its filename is the scope:
+When many assets share numbers, define them once in a `.vars` file and compute per-asset values with a `#` key instead of hardcoding. A `.vars` holds numbers, booleans or text, and its filename is the scope:
 
 `Armor.vars`
 ```json
@@ -184,7 +196,7 @@ When many assets share numbers, define them once in a `.vars` file and compute p
 { "Mana": 80 }
 ```
 
-Suffix a numeric key with `#` to make its value an expression, and reference a variable as `$Scope.Name`:
+Suffix a key with `#` to make its value an expression, and reference a variable as `$Scope.Name`:
 
 ```json
 { "Armor": { "StatModifiers": { "Mana?": [
@@ -192,7 +204,7 @@ Suffix a numeric key with `#` to make its value an expression, and reference a v
 ] } } }
 ```
 
-Patchly evaluates it and writes `12` to `Amount`. Expressions support `+ - * / ( )` and `round floor ceil abs int min max clamp`. `Globals.vars` is referenced bare (`$Name`, or `$Globals.Name`); every other file is a named scope (`$Filename.Name`). A `.vars` value may also be `true` or `false`, stored as `1` or `0`. A named `.vars` value may reference globals but not another scope, so do cross-scope math in the patch. A bad expression is skipped with a log line, never fatal, and `.vars` files are never emitted as assets. `/patchly vars` prints every resolved value. See [Variables](Variables) for the full walkthrough.
+Patchly evaluates it and writes `12` to `Amount`. Expressions support `+ - * / ( )`, `== !=`, `'text'` and `round floor ceil abs int min max clamp`. When the whole value is not valid math it is a text template instead: `"Label#": "Mana Amount: $Mana"` writes `"Mana Amount: 80"`, `{...}` forces math inside it and `'...'` keeps text literal. `Globals.vars` is referenced bare (`$Name`, or `$Globals.Name`); every other file is a named scope (`$Filename.Name`). A `.vars` value may also be `true` or `false`, stored as `1` or `0`, or text. In a `.vars` file a value without `#` is used as written and a value with `#` is evaluated; a `#` value may use its own file and globals, so do cross-scope math in the patch. A bad expression is skipped with a log line, never fatal, and `.vars` files are never emitted as assets. `/patchly vars` prints every resolved value. See [Variables](Variables) for the full walkthrough.
 
 A `.patch` or `.put` can declare variables inline with a top-level `"$Vars"` object. It behaves exactly like a `.vars` file with the same name: `"$Vars": { "Damage": 15 }` in `Weapon_Sword_Iron.patch` is `$Weapon_Sword_Iron.Damage` everywhere. Inside `#` keys a bare `$Damage` looks in the scope of the asset being built first, then in `Globals`, so the file that declares it can use the short name. A `.batch` body reads each target's scope the same way.
 

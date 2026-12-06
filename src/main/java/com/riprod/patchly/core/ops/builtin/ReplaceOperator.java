@@ -34,7 +34,7 @@ public final class ReplaceOperator implements MergeOperator {
             JsonElement existing = target.get(baseKey);
             JsonObject child = (existing != null && existing.isJsonObject())
                     ? existing.getAsJsonObject()
-                    : new JsonObject();
+                    : ctx.newChild(target, baseKey);
             if (existing == null || !existing.isJsonObject()) {
                 target.add(baseKey, child);
             }
@@ -58,7 +58,7 @@ public final class ReplaceOperator implements MergeOperator {
     public void onPlainElement(@Nonnull JsonArray base, int index,
                                @Nonnull JsonElement element, @Nonnull MergeContext ctx) {
         if (element.isJsonObject()) {
-            JsonObject resolved = new JsonObject();
+            JsonObject resolved = ctx.newElement(base);
             ctx.mergeObject(resolved, element.getAsJsonObject());
             base.add(resolved);
         } else {

@@ -10,6 +10,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -24,6 +25,7 @@ class VarsBridgeTest {
         System.getProperties().remove(PatchlyVarBridge.SYS_PROP_SNAPSHOT);
         System.getProperties().remove(PatchlyVarBridge.SYS_PROP_READY);
         System.getProperties().remove(PatchlyVarBridge.SYS_PROP_LISTENERS);
+        System.getProperties().remove(PatchlyVarBridge.SYS_PROP_STRINGS);
     }
 
     @Test
@@ -36,7 +38,7 @@ class VarsBridgeTest {
 
     @Test
     void publishSetsSnapshotAndCompletesReady() {
-        PatchlyVarBridge.publish(ONE);
+        PatchlyVarBridge.publish(ONE, Map.of());
         assertTrue(PatchlyAPI.whenReady().isDone());
         assertEquals(ONE, PatchlyAPI.whenReady().join());
         assertTrue(PatchlyAPI.getFlag("On"));
@@ -49,8 +51,8 @@ class VarsBridgeTest {
     void identicalPublishFiresNoListener() {
         List<Map<String, Map<String, Double>>> seen = new ArrayList<>();
         PatchlyAPI.onChange(seen::add);
-        PatchlyVarBridge.publish(ONE);
-        PatchlyVarBridge.publish(Map.of("Globals", Map.of("On", 1.0)));
+        PatchlyVarBridge.publish(ONE, Map.of());
+        PatchlyVarBridge.publish(Map.of("Globals", Map.of("On", 1.0)), Map.of());
         assertEquals(1, seen.size());
     }
 
@@ -58,8 +60,8 @@ class VarsBridgeTest {
     void differingPublishFiresOnceWithNewMap() {
         List<Map<String, Map<String, Double>>> seen = new ArrayList<>();
         PatchlyAPI.onChange(seen::add);
-        PatchlyVarBridge.publish(ONE);
-        PatchlyVarBridge.publish(TWO);
+        PatchlyVarBridge.publish(ONE, Map.of());
+        PatchlyVarBridge.publish(TWO, Map.of());
         assertEquals(2, seen.size());
         assertEquals(TWO, seen.get(1));
         assertSame(PatchlyAPI.get(), seen.get(1));
@@ -68,7 +70,7 @@ class VarsBridgeTest {
 
     @Test
     void emptyFirstPublishStillCompletesReady() {
-        PatchlyVarBridge.publish(Map.of());
+        PatchlyVarBridge.publish(Map.of(), Map.of());
         assertTrue(PatchlyAPI.whenReady().isDone());
         assertTrue(PatchlyAPI.whenReady().join().isEmpty());
     }
@@ -78,7 +80,7 @@ class VarsBridgeTest {
         PatchlyVarBridge.completeEmptyIfLegacy();
         assertTrue(PatchlyAPI.whenReady().isDone());
         assertTrue(PatchlyAPI.whenReady().join().isEmpty());
-        PatchlyVarBridge.publish(ONE);
+        PatchlyVarBridge.publish(ONE, Map.of());
         assertTrue(PatchlyAPI.whenReady().join().isEmpty());
         assertTrue(PatchlyAPI.getFlag("On"));
     }
@@ -88,7 +90,7 @@ class VarsBridgeTest {
         List<Integer> order = new ArrayList<>();
         PatchlyAPI.onChange(m -> { throw new IllegalStateException("boom"); });
         PatchlyAPI.onChange(m -> order.add(2));
-        PatchlyVarBridge.publish(ONE);
+        PatchlyVarBridge.publish(ONE, Map.of());
         assertEquals(List.of(2), order);
     }
 
@@ -100,5 +102,20 @@ class VarsBridgeTest {
         assertSame(ref, PatchlyVarBridge.snapshotRef());
         assertSame(ready, PatchlyVarBridge.ready());
         assertSame(listeners, PatchlyVarBridge.listeners());
+    }
+
+    @Test
+    void stringsArePublishedSeparatelyFromNumbers() {
+        List<Map<String, Map<String, Double>>> seen = new ArrayList<>();
+        PatchlyAPI.onChange(seen::add);
+        PatchlyVarBridge.publish(ONE, Map.of("Iron", Map.of("Node", "Sign")));
+        assertEquals("Sign", PatchlyAPI.getString("Iron.Node"));
+        assertNull(PatchlyAPI.getString("Iron.Missing"));
+        assertEquals(0.0, PatchlyAPI.getNumber("Iron.Node"));
+        PatchlyVarBridge.publish(ONE, Map.of("Iron", Map.of("Node", "Post")));
+        assertEquals("Post", PatchlyAPI.getString("Iron.Node"));
+        assertEquals(2, seen.size());
+        PatchlyVarBridge.publish(ONE, Map.of("Iron", Map.of("Node", "Post")));
+        assertEquals(2, seen.size());
     }
 }

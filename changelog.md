@@ -1,4 +1,16 @@
-# v3.7.0
+# [v3.7.0]
+
+- New `*` key: apply one value to every child. `"*": {...}` inside an object reaches every key of that object, and `"Key*": {...}` reaches every key of `Key` when it is an object or every element when it is an array. The value is a normal patch applied once per child, so `+`, `~`, `?`, `#`, `$Import`, `$Requires` and nested `*` all work inside it. It only reaches children of the same kind (an object value reaches objects, a plain value reaches plain values, an array value reaches arrays), so it never changes a child's type. A named key in the same patch wins over `*`, and children that the same patch adds get the `*` value underneath their own keys. A missing or empty target does nothing.
+
+- Variables can hold text. In `.vars` and `$Vars`, a value without `#` is used as written (text, number or boolean) and a value with `#` is evaluated. **Breaking:** a plain string in a `.vars` file used to be evaluated as an expression; add `#` to its key to keep that behavior.
+
+- `#` values are math first, then a template. If the whole value is valid math it is evaluated as before, so existing expressions are unchanged. Otherwise it is a template: `$Name` is replaced by its value, `{...}` is forced math, `'...'` is literal text, `\` escapes the next character, and `''` inside quotes is one quote. `"Label#": "Mana Amount: $Mana"` writes `"Mana Amount: 10"`. Inside math, `'text'` is a text value, `+` joins text, and `==` / `!=` compare numbers or text, so `$Requires` can test `$Biome == 'Desert'`.
+
+- A `#` variable in a `.vars` file (or `$Vars`) may use its own file's variables as well as `Globals`, and `Globals` may use each other. Variables resolve in dependency order and a circular reference is reported with the full chain.
+
+- `$Requires` no longer splits on commas inside parentheses or quotes, and a colon inside quotes no longer makes an entry a pack id.
+
+- Java API: `PatchlyAPI.getString(ref)` reads a text variable. Text variables are published under a new shared key; the number snapshot and its listeners are unchanged, and listeners also fire when only text changed. `/patchly vars` shows text in quotes.
 
 - Inline variables. A `.patch` or `.put` may declare `"$Vars": { "Damage": 15 }` at the top level. It is the same as a `.vars` file with that filename: the scope is the filename up to its first dot, so `Weapon_Sword_Iron.patch` declares `$Weapon_Sword_Iron.Damage`. Same-named scopes still merge across packs by load order and `$Priority`, and at equal priority within a pack a `.vars` file wins over inline `$Vars`.
 

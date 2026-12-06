@@ -27,6 +27,7 @@ import com.riprod.patchly.core.compile.CompileResult;
 import com.riprod.patchly.core.compile.PatchCompiler;
 import com.riprod.patchly.core.compile.PatchSource;
 import com.riprod.patchly.core.directive.PatchContext;
+import com.riprod.patchly.core.vars.VarValue;
 import com.riprod.patchly.election.OwnershipElection;
 import com.riprod.patchly.reload.MonitorInstaller;
 import com.riprod.patchly.source.BasePolicy;
@@ -52,6 +53,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -149,7 +151,7 @@ public final class PatchManager implements PatchChangeListener {
     }
 
     @Nonnull
-    public Map<String, Map<String, Double>> getVars() {
+    public Map<String, Map<String, VarValue>> getVars() {
         CompileResult result = lastResult;
         return result == null ? Map.of() : result.vars();
     }
@@ -276,8 +278,24 @@ public final class PatchManager implements PatchChangeListener {
         patchToTarget.clear();
         patchToTarget.putAll(result.sourceToTarget());
         lastResult = result;
-        PatchlyVarBridge.publish(result.vars());
+        publishVars(result.vars());
         return result;
+    }
+
+    private static void publishVars(@Nonnull Map<String, Map<String, VarValue>> vars) {
+        Map<String, Map<String, Double>> numbers = new LinkedHashMap<>();
+        Map<String, Map<String, String>> strings = new LinkedHashMap<>();
+        for (Map.Entry<String, Map<String, VarValue>> scope : vars.entrySet()) {
+            Map<String, Double> scopeNumbers = new LinkedHashMap<>();
+            Map<String, String> scopeStrings = new LinkedHashMap<>();
+            for (Map.Entry<String, VarValue> entry : scope.getValue().entrySet()) {
+                if (entry.getValue() instanceof VarValue.Num n) scopeNumbers.put(entry.getKey(), n.value());
+                else scopeStrings.put(entry.getKey(), entry.getValue().text());
+            }
+            numbers.put(scope.getKey(), scopeNumbers);
+            if (!scopeStrings.isEmpty()) strings.put(scope.getKey(), scopeStrings);
+        }
+        PatchlyVarBridge.publish(numbers, strings);
     }
 
     @Nonnull

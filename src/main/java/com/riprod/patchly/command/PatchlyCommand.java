@@ -8,6 +8,7 @@ import com.hypixel.hytale.server.core.command.system.arguments.types.ArgTypes;
 import com.hypixel.hytale.server.core.command.system.basecommands.CommandBase;
 import com.riprod.patchly.PatchManager;
 import com.riprod.patchly.core.compile.CompileResult;
+import com.riprod.patchly.core.vars.VarValue;
 
 import javax.annotation.Nonnull;
 import java.nio.file.Path;
@@ -31,13 +32,6 @@ public final class PatchlyCommand extends CommandBase {
         addSubCommand(new VarsCommand(manager));
     }
 
-    @Nonnull
-    private static String number(double value) {
-        return value == Math.rint(value) && Math.abs(value) < 9007199254740992.0
-                ? Long.toString((long) value)
-                : Double.toString(value);
-    }
-
     private static final class VarsCommand extends CommandBase {
         private final PatchManager manager;
 
@@ -48,9 +42,9 @@ public final class PatchlyCommand extends CommandBase {
 
         @Override
         protected void executeSync(@Nonnull CommandContext context) {
-            Map<String, Map<String, Double>> vars = manager.getVars();
+            Map<String, Map<String, VarValue>> vars = manager.getVars();
             boolean any = false;
-            for (Map<String, Double> members : vars.values()) {
+            for (Map<String, VarValue> members : vars.values()) {
                 if (!members.isEmpty()) any = true;
             }
             if (!any) {
@@ -61,7 +55,7 @@ public final class PatchlyCommand extends CommandBase {
             List<String> scopes = new ArrayList<>(vars.keySet());
             scopes.sort(null);
             for (String scope : scopes) {
-                Map<String, Double> members = vars.get(scope);
+                Map<String, VarValue> members = vars.get(scope);
                 if (members.isEmpty()) continue;
                 context.sendMessage(markup(Message.translation(LANG + "vars.scope").param("scope", scope)));
                 List<String> names = new ArrayList<>(members.keySet());
@@ -69,7 +63,7 @@ public final class PatchlyCommand extends CommandBase {
                 for (String name : names) {
                     context.sendMessage(markup(Message.translation(LANG + "vars.line")
                             .param("name", name)
-                            .param("value", number(members.get(name)))));
+                            .param("value", members.get(name).display())));
                 }
             }
         }

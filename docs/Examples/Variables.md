@@ -21,8 +21,8 @@ per-material total and a shared piece spread, so a rebalance edits a single line
 
 ## The variables
 
-A `.vars` file holds plain numbers. Its filename is the scope, and it can live anywhere under the
-same pack. Two files here: one shared, one per-material.
+A `.vars` file holds numbers, booleans or text. Its filename is the scope, and it can live anywhere
+under the same pack. Two files here: one shared, one per-material.
 
 `Server/Item/Items/Armor/Armor.vars`
 ```json
@@ -45,7 +45,7 @@ same pack. Two files here: one shared, one per-material.
 
 ## The patch
 
-Suffix a numeric key with `#` and its value becomes an expression. Reference a variable as
+Suffix a key with `#` and its value becomes an expression. Reference a variable as
 `$Scope.Name`.
 
 `Server/Item/Items/Armor/Adamantite/Armor_Adamantite_Head.patch`
@@ -129,26 +129,88 @@ target's own `Bonus`.
 - **Pick distinctive names when you need a shared scope.** Every file with the same name shares one
   scope, regardless of folder.
 
+## Text and templates
+
+A variable can hold text. In a `.vars` file or `$Vars`, a value without `#` is used exactly as
+written, and a value with `#` is evaluated:
+
+`Server/Item/Items/Armor/Adamantite/Adamantite.vars`
+```json
+{
+  "Mana": 80,
+  "Node": "Sign",
+  "Raw": "$Mana * 2",
+  "Label#": "Mana Amount: $Mana"
+}
+```
+
+`$Adamantite.Node` is `"Sign"`, `$Adamantite.Raw` is the literal text `"$Mana * 2"`, and
+`$Adamantite.Label` is `"Mana Amount: 80"`.
+
+A `#` value, in a patch or a `.vars` file, is read in two steps:
+
+1. **Math first.** If the whole value is valid math, it is evaluated. `"$Mana * 2"` is `160`.
+2. **Otherwise it is a template**, read left to right:
+
+| Piece | Meaning |
+|---|---|
+| `$Name`, `$Scope.Name` | replaced by the variable's value |
+| `{...}` | forced math; an error inside is reported, never turned into text |
+| `'...'` | literal text, nothing inside is processed |
+| `''` inside quotes | one literal `'`, so `'it''s'` is `it's` |
+| `\x` | the character `x` as-is: `\'`, `\{`, `\$`, `\\` |
+| anything else | copied as-is |
+
+With `$Mana = 20`:
+
+| Value | Result |
+|---|---|
+| `"$Mana + 2"` | `22` (a number) |
+| `"Mana Amount: $Mana + 2"` | `"Mana Amount: 20 + 2"` |
+| `"Mana Amount: {$Mana + 2}"` | `"Mana Amount: 22"` |
+| `"Mana Amount: '{$Mana + 2}'"` | `"Mana Amount: {$Mana + 2}"` |
+| `"Mana Amount: '{'$Mana' + 2}'"` | `"Mana Amount: {20 + 2}"` |
+| `"{$Mana}"` | `20` (a number) |
+
+Inside math, `'text'` is a text value and `+` joins text when either side is text:
+`"'Sign_' + $Index"` is `"Sign_3"`. `==` and `!=` compare two numbers or two texts and give `1` or
+`0`, so `$Requires` can test `"$Biome == 'Desert'"`. Text used with `- * /`, a math function, or
+compared with a number is an error.
+
+A template result is always text. Plain math, or a value that is one `{...}` block, keeps its type.
+Numbers placed in text drop a trailing `.0` and never use exponent notation; wrap them in
+`round(...)` to control the decimals.
+
+> **Backslashes in JSON.** The JSON reader removes one backslash before Patchly sees the value, so
+> write `\\'` in the file to get a literal quote, or use `''` inside a quoted part, which needs no
+> backslash.
+
 ## Notes
 
 - **Two kinds of scope.** `Globals.vars` (exact spelling) is the one file you reference bare, as
   `$Name`, or as `$Globals.Name` like any other scope. Every other file is a named scope you
-  reference as `$Filename.Name` — the filename is the scope and folders are ignored, so `Armor.vars`
+  reference as `$Filename.Name`. The filename is the scope and folders are ignored, so `Armor.vars`
   is reached as `$Armor.Spread_Head` wherever it sits.
 - **Booleans are numbers.** A value of `true` is stored as `1` and `false` as `0`, so a flag can be
   multiplied like any other variable and used in `$Requires`. See [Feature-Flags](Feature-Flags).
 - **`#` goes on the key, the expression is the value.** `"Amount#": "..."`. It resolves anywhere a
-  number lives, including inside an array element like the `Mana?` one above. On success the `#`
+  value lives, including inside an array element like the `Mana?` one above. On success the `#`
   key is replaced by the plain key; a whole result writes as an integer (`12`), a fractional one as
-  a decimal (`4.5`).
-- **Math you can use:** `+ - * / ( )` and `round floor ceil abs int min max clamp`. Wrap in
-  `round(...)` when you want clean integers, since `total * spread` rarely lands whole.
-- **Named vars may reference globals, not each other.** A value inside `Adamantite.vars` can use
-  `$Some_Global`, but not `$Armor.X`. That keeps resolution simple and cycle-free; do the
-  cross-scope math in the patch, where any scope is fair game.
-- **A broken expression is skipped, not fatal.** An undefined variable or a typo leaves the `#` key
-  in place and logs `[patcher] unresolved expression ...`; the field falls back to whatever the
-  base had, and the rest of the asset is untouched.
+  a decimal (`4.5`), and text as a string.
+- **Math you can use:** `+ - * / ( )`, `== !=`, `'text'` and `round floor ceil abs int min max
+  clamp`. Wrap in `round(...)` when you want clean integers, since `total * spread` rarely lands
+  whole.
+- **A `.vars` formula uses its own file and `Globals`.** Inside `Adamantite.vars`, `"Total#":
+  "$Mana * $Some_Global"` works, and so does `$Adamantite.Mana`, but `$Armor.X` does not; do
+  cross-scope math in the patch, where any scope is fair game. `Globals` formulas may use other
+  globals. Variables resolve in dependency order, and a circular reference is reported with the
+  whole chain. A bare name looks in the file first, so a variable that shadows a global reads the
+  global as `$Globals.Name`.
+- **A broken expression is skipped, not fatal.** An undefined variable leaves the `#` key in place
+  and logs `[patcher] unresolved expression ...`; the field falls back to whatever the base had,
+  and the rest of the asset is untouched. A syntax typo in plain math (a missing `)`) is the one
+  case that does not error: the value is read as a template and written as text, so check the
+  output when a number comes out as a string.
 - **`.vars` files are never emitted as assets.** They exist only to feed expressions; nothing is
   written for them into the patched output. Same-named `.vars` across packs merge (and honour
   `$Priority`), so another mod can rebalance your numbers without touching your patches.

@@ -3,26 +3,44 @@ package com.riprod.patchly.core.vars;
 import com.riprod.patchly.core.vars.ExpressionEvaluator.VarLookup;
 import org.junit.jupiter.api.Test;
 
+import java.util.HashMap;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ExpressionEvaluatorTest {
-    private static VarLookup vars(Map<String, Double> values) {
+    private static VarLookup vars(Map<String, VarValue> values) {
         return ref -> {
-            Double v = values.get(ref);
+            VarValue v = values.get(ref);
             if (v == null) throw new ExpressionException("unknown '" + ref + "'");
             return v;
         };
     }
 
     private static double eval(String expr) throws ExpressionException {
-        return ExpressionEvaluator.eval(expr, vars(Map.of()));
+        return ExpressionEvaluator.evaluate(expr, vars(Map.of())).number();
     }
 
     private static double eval(String expr, Map<String, Double> values) throws ExpressionException {
-        return ExpressionEvaluator.eval(expr, vars(values));
+        Map<String, VarValue> wrapped = new HashMap<>();
+        values.forEach((k, v) -> wrapped.put(k, VarValue.of(v)));
+        return ExpressionEvaluator.evaluate(expr, vars(wrapped)).number();
+    }
+
+    private static VarValue value(String expr, Map<String, VarValue> values) throws ExpressionException {
+        return ExpressionEvaluator.evaluate(expr, vars(values));
+    }
+
+    private static boolean isSyntax(String expr) {
+        try {
+            ExpressionEvaluator.parse(expr);
+            return false;
+        } catch (ExpressionException e) {
+            return e.isSyntax();
+        }
     }
 
     @Test
@@ -95,5 +113,49 @@ class ExpressionEvaluatorTest {
     @Test
     void wrongArityThrows() {
         assertThrows(ExpressionException.class, () -> eval("round(1, 2)"));
+    }
+
+    @Test
+    void textLiteralsAndJoining() throws ExpressionException {
+        Map<String, VarValue> vars = Map.of("Index", VarValue.of(3), "Prefix", VarValue.of("Oak"));
+        assertEquals(VarValue.of("Sign_3"), value("'Sign_' + $Index", vars));
+        assertEquals(VarValue.of("Oak_Sign"), value("$Prefix + '_Sign'", vars));
+        assertEquals(VarValue.of("0.5x"), value("$Index / 6 + 'x'", vars));
+        assertEquals(VarValue.of(5.0), value("$Index + 2", vars));
+    }
+
+    @Test
+    void quoteEscapes() throws ExpressionException {
+        assertEquals(VarValue.of("it's"), value("'it''s'", Map.of()));
+        assertEquals(VarValue.of("say 'hi'"), value("'say \\'hi\\''", Map.of()));
+        assertEquals(VarValue.of(""), value("''", Map.of()));
+    }
+
+    @Test
+    void equality() throws ExpressionException {
+        Map<String, VarValue> vars = Map.of("Biome", VarValue.of("Desert"), "N", VarValue.of(2));
+        assertEquals(VarValue.of(1.0), value("$Biome == 'Desert'", vars));
+        assertEquals(VarValue.of(0.0), value("$Biome != 'Desert'", vars));
+        assertEquals(VarValue.of(1.0), value("$N == 1 + 1", vars));
+        assertThrows(ExpressionException.class, () -> value("$Biome == 2", vars));
+    }
+
+    @Test
+    void textInArithmeticThrows() {
+        Map<String, VarValue> vars = Map.of("Name", VarValue.of("Oak"));
+        assertThrows(ExpressionException.class, () -> value("$Name * 2", vars));
+        assertThrows(ExpressionException.class, () -> value("-$Name", vars));
+        assertThrows(ExpressionException.class, () -> value("round($Name)", vars));
+    }
+
+    @Test
+    void syntaxErrorsAreFlaggedAndOtherErrorsAreNot() {
+        assertTrue(isSyntax("Mana Amount: $Mana"));
+        assertTrue(isSyntax("1 2"));
+        assertTrue(isSyntax("bogus(1)"));
+        assertTrue(isSyntax("'unclosed"));
+        assertTrue(isSyntax(""));
+        assertFalse(isSyntax("round(1, 2)"));
+        assertFalse(isSyntax("$Unknown + 1"));
     }
 }

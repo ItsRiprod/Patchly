@@ -1,6 +1,7 @@
 package com.riprod.patchly.api;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
@@ -19,6 +20,11 @@ public final class PatchlyAPI {
         return value == null ? 0 : value;
     }
 
+    @Nullable
+    public static String getString(@Nonnull String ref) {
+        return resolve(PatchlyVarBridge.strings(), ref);
+    }
+
     @Nonnull
     public static Map<String, Map<String, Double>> get() {
         return PatchlyVarBridge.snapshot();
@@ -33,11 +39,12 @@ public final class PatchlyAPI {
         PatchlyVarBridge.addListener(listener);
     }
 
-    private static Double resolve(@Nonnull Map<String, Map<String, Double>> vars, @Nonnull String ref) {
+    @Nullable
+    private static <V> V resolve(@Nonnull Map<String, Map<String, V>> vars, @Nonnull String ref) {
         int dot = ref.indexOf('.');
         String scope = dot < 0 ? GLOBAL_SCOPE : ref.substring(0, dot);
         String name = dot < 0 ? ref : ref.substring(dot + 1);
-        Map<String, Double> members = vars.get(scope);
+        Map<String, V> members = vars.get(scope);
         return members == null ? null : members.get(name);
     }
 }

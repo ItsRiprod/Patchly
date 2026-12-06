@@ -33,7 +33,7 @@ public final class OperatorTable {
     public MergeOperator forKey(@Nonnull String key) {
         for (MergeOperator op : bySuffixDesc) {
             String s = op.suffix();
-            if (key.length() > s.length() && key.endsWith(s)) return op;
+            if (key.endsWith(s) && (key.length() > s.length() || op.allowsEmptyBaseKey())) return op;
         }
         return defaultOperator;
     }

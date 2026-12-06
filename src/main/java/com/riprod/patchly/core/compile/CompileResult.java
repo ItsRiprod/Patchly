@@ -1,6 +1,7 @@
 package com.riprod.patchly.core.compile;
 
 import com.google.gson.JsonObject;
+import com.riprod.patchly.core.vars.VarValue;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -15,7 +16,7 @@ public record CompileResult(@Nonnull Map<String, JsonObject> outputs,
         @Nonnull List<UnresolvedExpression> unresolvedExpressions,
         @Nonnull List<GatedSource> gatedSources,
         @Nonnull Map<String, List<Contribution>> contributions,
-        @Nonnull Map<String, Map<String, Double>> vars) {
+        @Nonnull Map<String, Map<String, VarValue>> vars) {
 
     public record MissingBase(@Nonnull Path source, @Nonnull String target) {
     }

@@ -2,6 +2,7 @@ package com.riprod.patchly.core.directive;
 
 import com.riprod.patchly.core.vars.ExpressionEvaluator.VarLookup;
 import com.riprod.patchly.core.vars.ExpressionException;
+import com.riprod.patchly.core.vars.VarValue;
 
 import javax.annotation.Nonnull;
 
@@ -24,7 +25,7 @@ public interface PatchContext {
         @Nonnull
         @Override
         public VarLookup vars() {
-            return ref -> 1.0;
+            return ref -> VarValue.of(1.0);
         }
     };
 

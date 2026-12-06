@@ -1,6 +1,7 @@
 package com.riprod.patchly.core.vars;
 
 import com.google.gson.JsonElement;
+import com.google.gson.JsonPrimitive;
 import com.riprod.patchly.core.MetaKeys;
 import com.riprod.patchly.core.compile.CompileResult.UnresolvedExpression;
 import com.riprod.patchly.core.compile.PatchSource;
@@ -10,6 +11,7 @@ import com.riprod.patchly.source.BasePolicy;
 import javax.annotation.Nonnull;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 
@@ -19,46 +21,30 @@ public final class VarEnvBuilder {
     private VarEnvBuilder() {}
 
     @Nonnull
-    public static Map<String, Double> buildGlobals(@Nonnull List<PatchSource> globalSources,
+    public static Map<String, VarValue> buildGlobals(@Nonnull List<PatchSource> globalSources,
             @Nonnull List<UnresolvedExpression> errors) {
-        Map<String, Double> globals = new HashMap<>();
-        LinkedHashMap<String, JsonElement> globalRaw = accumulate(globalSources, errors).get(VarEnv.GLOBAL_SCOPE);
-        if (globalRaw == null) return globals;
-        for (Map.Entry<String, JsonElement> entry : globalRaw.entrySet()) {
-            Double number = asNumber(entry.getValue());
-            if (number == null) {
-                String where = label(VarEnv.GLOBAL_SCOPE, entry.getKey());
-                errors.add(new UnresolvedExpression(where, entry.getValue().toString(),
-                        "global variable must be a plain number or boolean", where, null));
-                continue;
-            }
-            globals.put(entry.getKey(), number);
-        }
-        return globals;
+        LinkedHashMap<String, Declared> raw = accumulate(globalSources, errors).get(VarEnv.GLOBAL_SCOPE);
+        if (raw == null) return new HashMap<>();
+        return new ScopeResolver(VarEnv.GLOBAL_SCOPE, raw, Map.of(), errors).resolveAll();
     }
 
     @Nonnull
-    public static Map<String, Map<String, Double>> buildScopes(@Nonnull VarLookup globalsOnly,
+    public static Map<String, Map<String, VarValue>> buildScopes(@Nonnull Map<String, VarValue> globals,
             @Nonnull List<PatchSource> scopedSources,
             @Nonnull List<UnresolvedExpression> errors) {
-        Map<String, Map<String, Double>> scopes = new HashMap<>();
-        for (Map.Entry<String, LinkedHashMap<String, JsonElement>> scope : accumulate(scopedSources, errors).entrySet()) {
+        Map<String, Map<String, VarValue>> scopes = new HashMap<>();
+        for (Map.Entry<String, LinkedHashMap<String, Declared>> scope : accumulate(scopedSources, errors).entrySet()) {
             String name = scope.getKey();
             if (name.equals(VarEnv.GLOBAL_SCOPE)) continue;
-            Map<String, Double> resolved = new HashMap<>();
-            for (Map.Entry<String, JsonElement> entry : scope.getValue().entrySet()) {
-                Double value = resolveScoped(entry.getValue(), globalsOnly, label(name, entry.getKey()), errors);
-                if (value != null) resolved.put(entry.getKey(), value);
-            }
-            scopes.put(name, resolved);
+            scopes.put(name, new ScopeResolver(name, scope.getValue(), globals, errors).resolveAll());
         }
         return scopes;
     }
 
     @Nonnull
-    private static Map<String, LinkedHashMap<String, JsonElement>> accumulate(@Nonnull List<PatchSource> envSources,
+    private static Map<String, LinkedHashMap<String, Declared>> accumulate(@Nonnull List<PatchSource> envSources,
             @Nonnull List<UnresolvedExpression> errors) {
-        Map<String, LinkedHashMap<String, JsonElement>> raw = new LinkedHashMap<>();
+        Map<String, LinkedHashMap<String, Declared>> raw = new LinkedHashMap<>();
         for (PatchSource source : envSources) {
             JsonElement declared = source.kind().basePolicy() == BasePolicy.ENVIRONMENT
                     ? source.patchJson() : source.patchJson().get(VARS_KEY);
@@ -69,44 +55,134 @@ public final class VarEnvBuilder {
                         VARS_KEY + " must be an object of variables", where, null));
                 continue;
             }
-            LinkedHashMap<String, JsonElement> scope =
+            LinkedHashMap<String, Declared> scope =
                     raw.computeIfAbsent(VarEnv.scopeOf(source.id().toString()), k -> new LinkedHashMap<>());
             for (Map.Entry<String, JsonElement> entry : declared.getAsJsonObject().entrySet()) {
-                if (entry.getKey().startsWith(MetaKeys.PREFIX)) continue;
-                scope.put(entry.getKey(), entry.getValue());
+                String key = entry.getKey();
+                if (key.startsWith(MetaKeys.PREFIX)) continue;
+                boolean formula = key.length() > 1 && key.endsWith(ComputeOperator.SUFFIX);
+                String name = formula ? key.substring(0, key.length() - 1) : key;
+                scope.put(name, new Declared(entry.getValue(), formula));
             }
         }
         return raw;
     }
 
-    private static Double resolveScoped(@Nonnull JsonElement value, @Nonnull VarLookup globalsOnly,
-            @Nonnull String where, @Nonnull List<UnresolvedExpression> errors) {
-        Double number = asNumber(value);
-        if (number != null) return number;
-        if (value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()) {
-            String expression = value.getAsString();
-            try {
-                return ExpressionEvaluator.eval(expression, globalsOnly);
-            } catch (ExpressionException e) {
-                errors.add(new UnresolvedExpression(where, expression, e.getMessage(), where, e.missingScope()));
-                return null;
-            }
-        }
-        errors.add(new UnresolvedExpression(where, value.toString(),
-                "variable must be a number, a boolean, or an expression string", where, null));
-        return null;
-    }
-
-    private static Double asNumber(@Nonnull JsonElement value) {
-        if (!value.isJsonPrimitive()) return null;
-        var primitive = value.getAsJsonPrimitive();
-        if (primitive.isNumber()) return primitive.getAsDouble();
-        if (primitive.isBoolean()) return primitive.getAsBoolean() ? 1.0 : 0.0;
-        return null;
-    }
-
     @Nonnull
     private static String label(@Nonnull String scope, @Nonnull String name) {
         return "$" + scope + "." + name;
+    }
+
+    private record Declared(@Nonnull JsonElement value, boolean formula) {
+        @Nonnull
+        String source() {
+            return value.isJsonPrimitive() ? value.getAsString() : value.toString();
+        }
+    }
+
+    private static final class ScopeResolver {
+        private final String scope;
+        private final Map<String, Declared> raw;
+        private final Map<String, VarValue> globals;
+        private final List<UnresolvedExpression> errors;
+        private final Map<String, VarValue> done = new HashMap<>();
+        private final Map<String, ExpressionException> failed = new HashMap<>();
+        private final LinkedHashSet<String> resolving = new LinkedHashSet<>();
+        private final VarLookup lookup = this::lookup;
+
+        private ScopeResolver(@Nonnull String scope, @Nonnull Map<String, Declared> raw,
+                @Nonnull Map<String, VarValue> globals, @Nonnull List<UnresolvedExpression> errors) {
+            this.scope = scope;
+            this.raw = raw;
+            this.globals = globals;
+            this.errors = errors;
+        }
+
+        @Nonnull
+        private Map<String, VarValue> resolveAll() {
+            for (String name : raw.keySet()) {
+                try {
+                    get(name);
+                } catch (ExpressionException ignored) {
+                }
+            }
+            return done;
+        }
+
+        @Nonnull
+        private VarValue get(@Nonnull String name) throws ExpressionException {
+            VarValue known = done.get(name);
+            if (known != null) return known;
+            ExpressionException earlier = failed.get(name);
+            if (earlier != null) throw earlier;
+            if (resolving.contains(name)) throw new ExpressionException("circular reference: " + cycle(name));
+            Declared declared = raw.get(name);
+            resolving.add(name);
+            try {
+                VarValue value = declared.formula() ? formula(declared.value()) : plain(declared.value());
+                done.put(name, value);
+                return value;
+            } catch (ExpressionException e) {
+                failed.put(name, e);
+                String where = label(scope, name);
+                errors.add(new UnresolvedExpression(where, declared.source(), e.getMessage(), where, e.missingScope()));
+                throw e;
+            } finally {
+                resolving.remove(name);
+            }
+        }
+
+        @Nonnull
+        private VarValue lookup(@Nonnull String ref) throws ExpressionException {
+            int dot = ref.indexOf('.');
+            String qualifier = dot < 0 ? null : ref.substring(0, dot);
+            String name = dot < 0 ? ref : ref.substring(dot + 1);
+            if (qualifier == null || qualifier.equals(scope)) {
+                if (raw.containsKey(name)) return get(name);
+                if (qualifier != null) throw new ExpressionException("unknown variable '$" + ref + "'");
+            } else if (!qualifier.equals(VarEnv.GLOBAL_SCOPE)) {
+                throw new ExpressionException("a variable can only use its own file's variables and Globals (in '$"
+                        + ref + "')");
+            }
+            if (scope.equals(VarEnv.GLOBAL_SCOPE)) {
+                if (raw.containsKey(name)) return get(name);
+                throw new ExpressionException("unknown global variable '$" + ref + "'");
+            }
+            VarValue global = globals.get(name);
+            if (global == null) throw new ExpressionException("unknown variable '$" + ref + "'");
+            return global;
+        }
+
+        @Nonnull
+        private VarValue formula(@Nonnull JsonElement value) throws ExpressionException {
+            if (value.isJsonPrimitive()) {
+                JsonPrimitive primitive = value.getAsJsonPrimitive();
+                if (primitive.isNumber()) return VarValue.of(primitive.getAsDouble());
+                if (primitive.isString()) return Formula.evaluate(primitive.getAsString(), lookup);
+            }
+            throw new ExpressionException("a # variable must hold a formula string or a number");
+        }
+
+        @Nonnull
+        private static VarValue plain(@Nonnull JsonElement value) throws ExpressionException {
+            if (value.isJsonPrimitive()) {
+                JsonPrimitive primitive = value.getAsJsonPrimitive();
+                if (primitive.isNumber()) return VarValue.of(primitive.getAsDouble());
+                if (primitive.isBoolean()) return VarValue.of(primitive.getAsBoolean() ? 1.0 : 0.0);
+                return VarValue.of(primitive.getAsString());
+            }
+            throw new ExpressionException("a variable must be a number, a boolean or text");
+        }
+
+        @Nonnull
+        private String cycle(@Nonnull String repeated) {
+            StringBuilder out = new StringBuilder();
+            boolean inCycle = false;
+            for (String name : resolving) {
+                if (name.equals(repeated)) inCycle = true;
+                if (inCycle) out.append(label(scope, name)).append(" -> ");
+            }
+            return out.append(label(scope, repeated)).toString();
+        }
     }
 }

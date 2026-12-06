@@ -88,4 +88,23 @@ class ComputeVarsMergeTest {
         assertTrue(out.has("Amount#"));
         assertFalse(out.has("Amount"));
     }
+
+    @Test
+    void textVariablesWriteJsonStrings() {
+        List<UnresolvedExpression> errors = new ArrayList<>();
+        JsonObject out = merge(env("{ \"Node\": \"Sign\", \"Mana\": 10 }"), errors, "{}",
+                "{ \"TargetNodeName#\": \"$Node\", \"Label#\": \"Mana Amount: $Mana\", \"Id#\": \"'Sign_' + $Mana\" }");
+        assertTrue(errors.isEmpty());
+        assertEquals("\"Sign\"", out.get("TargetNodeName").toString());
+        assertEquals("Mana Amount: 10", out.get("Label").getAsString());
+        assertEquals("Sign_10", out.get("Id").getAsString());
+    }
+
+    @Test
+    void templateFailureLeavesKeyAndRecordsError() {
+        List<UnresolvedExpression> errors = new ArrayList<>();
+        JsonObject out = merge(env("{ \"Mana\": 5 }"), errors, "{}", "{ \"Label#\": \"Mana: $Mnaa\" }");
+        assertEquals(1, errors.size());
+        assertTrue(out.has("Label#"));
+    }
 }

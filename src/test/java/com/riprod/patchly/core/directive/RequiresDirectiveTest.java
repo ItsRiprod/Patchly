@@ -4,6 +4,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
 import com.riprod.patchly.core.directive.builtins.RequiresDirective;
 import com.riprod.patchly.core.vars.VarEnv;
+import com.riprod.patchly.core.vars.VarValue;
 import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nonnull;
@@ -34,9 +35,10 @@ class RequiresDirectiveTest {
         }
     };
 
-    private static final Map<String, Double> GLOBALS = Map.of("On", 1.0, "Off", 0.0, "Neg", -15.0, "Zero", 0.0);
+    private static final Map<String, VarValue> GLOBALS = Map.of("On", VarValue.of(1.0), "Off", VarValue.of(0.0),
+            "Neg", VarValue.of(-15.0), "Zero", VarValue.of(0.0), "Biome", VarValue.of("Desert"));
     private static final PatchContext CTX = PatchContext.withVars(PACKS,
-            new VarEnv(GLOBALS, Map.of("Scope", Map.of("X", 3.0))).lookup(VarEnv.GLOBAL_SCOPE));
+            new VarEnv(GLOBALS, Map.of("Scope", Map.of("X", VarValue.of(3.0)))).lookup(VarEnv.GLOBAL_SCOPE));
 
     private static boolean keep(String json) {
         JsonElement value = JsonParser.parseString(json);
@@ -143,6 +145,32 @@ class RequiresDirectiveTest {
         assertEquals("$Missing", d.get(0).literal());
         assertNull(d.get(0).missingScope());
         assertEquals("Gone", d.get(1).missingScope());
+    }
+
+    @Test
+    void textComparisons() {
+        assertTrue(keep("\"$Biome == 'Desert'\""));
+        assertFalse(keep("\"$Biome == 'Forest'\""));
+        assertTrue(keep("\"$Biome != 'Forest'\""));
+        assertTrue(keep("\"-$Biome == 'Forest'\""));
+        assertTrue(keep("\"$Scope.X == 3\""));
+    }
+
+    @Test
+    void quotedColonsAndCommasStayInsideTheLiteral() {
+        assertFalse(keep("\"$Biome == 'a:b'\""));
+        assertTrue(keep("\"$Biome != 'a:b'\""));
+        assertTrue(keep("\"$Biome != 'a,b'\""));
+        assertTrue(keep("\"max($Off, $On)\""));
+    }
+
+    @Test
+    void textConditionIsFalseAndDiagnosed() {
+        assertFalse(keep("\"$Biome\""));
+        assertFalse(keep("\"$Biome == 1\""));
+        List<RequiresDirective.Diagnostic> d = RequiresDirective.diagnose(JsonParser.parseString(
+                "[\"$Biome\", \"$Biome == 1\", \"$Biome == 'Desert'\"]"), CTX);
+        assertEquals(2, d.size());
     }
 
     @Test

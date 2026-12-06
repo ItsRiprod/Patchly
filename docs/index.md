@@ -51,6 +51,8 @@ A `.patch` is plain JSON. Every key you write is merged onto the matching key in
 | Fill if absent | `"Mana?": [...]` | Writes the value only if the key is missing; otherwise the base wins. |
 | Extend by index | `"Recipes~": [ {}, {...} ]` | Merges into the base element at each position; `{}` changes nothing. |
 | Extend by field | `"Children+": [ { "$Match": "Id", "Id": "Tools", ... } ]` | Finds the element whose field matches and merges into it. |
+| Every child | `"Definitions*": {...}` or `"*": {...}` | Applies the value to every key of that object, or every element of that array, of the same type. A key you name in the same patch wins. |
+| Compute a value | `"Amount#": "$Mana * 2"` or `"Label#": "Mana: $Mana"` | Evaluates math or fills a text template from variables and writes the plain key. |
 | Delete a key | `"DamageResistance": null` | Removes that key from the merged asset. |
 | Gate on packs | `"$Requires": "Group:Name"` or `"Group:Name:>=1.2.0"` or `[...]` | Patch applies only if the gate passes; otherwise skipped with a log line. The list is an AND of clauses. Prefix a pack with `-` to require it ABSENT. Comma-join packs in one clause for OR (any present): `"A,B"`. So `["A", "-B", "C,D"]` means `A && !B && (C \|\| D)`. |
 | Win on conflicts | `"$Priority": 100` | Integer, default 0. Higher applies last and wins on conflicting fields. |

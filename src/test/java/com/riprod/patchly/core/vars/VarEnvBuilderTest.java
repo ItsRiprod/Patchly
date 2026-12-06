@@ -36,12 +36,15 @@ class VarEnvBuilderTest {
             if (VarEnv.scopeOf(source.id().toString()).equals(VarEnv.GLOBAL_SCOPE)) globalSources.add(source);
             else scopedSources.add(source);
         }
-        Map<String, Double> globals = VarEnvBuilder.buildGlobals(globalSources, errors);
-        var globalsOnly = new VarEnv(globals, Map.of()).lookup(VarEnv.GLOBAL_SCOPE);
-        return new VarEnv(globals, VarEnvBuilder.buildScopes(globalsOnly, scopedSources, errors));
+        Map<String, VarValue> globals = VarEnvBuilder.buildGlobals(globalSources, errors);
+        return new VarEnv(globals, VarEnvBuilder.buildScopes(globals, scopedSources, errors));
     }
 
     private static double lookup(VarEnv env, String ref) throws ExpressionException {
+        return env.lookup(VarEnv.GLOBAL_SCOPE).lookup(ref).number();
+    }
+
+    private static VarValue value(VarEnv env, String ref) throws ExpressionException {
         return env.lookup(VarEnv.GLOBAL_SCOPE).lookup(ref);
     }
 
@@ -58,7 +61,7 @@ class VarEnvBuilderTest {
         List<UnresolvedExpression> errors = new ArrayList<>();
         VarEnv env = build(List.of(
                 vars("Globals.vars", "{ \"Head\": 15 }"),
-                vars("Adamantite.vars", "{ \"Head\": \"$Head * 2\" }")), errors);
+                vars("Adamantite.vars", "{ \"Head#\": \"$Globals.Head * 2\" }")), errors);
         assertTrue(errors.isEmpty());
         assertEquals(30.0, lookup(env, "Adamantite.Head"));
     }
@@ -69,7 +72,7 @@ class VarEnvBuilderTest {
         VarEnv env = build(List.of(
                 vars("Globals.vars", "{ \"X\": 1 }"),
                 vars("Other.vars", "{ \"Y\": 2 }"),
-                vars("Adamantite.vars", "{ \"Bad\": \"$Other.Y\" }")), errors);
+                vars("Adamantite.vars", "{ \"Bad#\": \"$Other.Y\" }")), errors);
         assertEquals(1, errors.size());
         assertThrows(ExpressionException.class, () -> lookup(env, "Adamantite.Bad"));
     }
@@ -96,7 +99,7 @@ class VarEnvBuilderTest {
         List<UnresolvedExpression> errors = new ArrayList<>();
         VarEnv env = build(List.of(
                 vars("Globals.vars", "{ \"On\": true, \"Off\": false }"),
-                vars("Scope.vars", "{ \"Flag\": true, \"Derived\": \"$On * 5\" }")), errors);
+                vars("Scope.vars", "{ \"Flag\": true, \"Derived#\": \"$On * 5\" }")), errors);
         assertTrue(errors.isEmpty());
         assertEquals(1.0, lookup(env, "On"));
         assertEquals(0.0, lookup(env, "Off"));
@@ -109,7 +112,7 @@ class VarEnvBuilderTest {
         List<UnresolvedExpression> errors = new ArrayList<>();
         VarEnv env = build(List.of(
                 vars("Globals.vars", "{ \"Mana\": 7 }"),
-                vars("Scope.vars", "{ \"Twice\": \"$Globals.Mana * 2\" }")), errors);
+                vars("Scope.vars", "{ \"Twice#\": \"$Globals.Mana * 2\" }")), errors);
         assertTrue(errors.isEmpty());
         assertEquals(7.0, lookup(env, "Globals.Mana"));
         assertEquals(14.0, lookup(env, "Scope.Twice"));
@@ -122,8 +125,8 @@ class VarEnvBuilderTest {
                 vars("Globals.vars", "{ \"On\": true }"),
                 vars("Adamantite.vars", "{ \"Head\": 3 }")), errors);
         var map = env.asMap();
-        assertEquals(1.0, map.get("Globals").get("On"));
-        assertEquals(3.0, map.get("Adamantite").get("Head"));
+        assertEquals(VarValue.of(1.0), map.get("Globals").get("On"));
+        assertEquals(VarValue.of(3.0), map.get("Adamantite").get("Head"));
         assertThrows(UnsupportedOperationException.class, () -> map.put("X", null));
     }
 
@@ -149,9 +152,9 @@ class VarEnvBuilderTest {
         VarEnv env = build(List.of(
                 vars("Globals.vars", "{ \"Damage\": 1, \"Mult\": 3 }"),
                 vars("Weapon.vars", "{ \"Damage\": 15 }")), errors);
-        assertEquals(15.0, env.lookup("Weapon").lookup("Damage"));
-        assertEquals(3.0, env.lookup("Weapon").lookup("Mult"));
-        assertEquals(1.0, env.lookup("Other").lookup("Damage"));
+        assertEquals(VarValue.of(15.0), env.lookup("Weapon").lookup("Damage"));
+        assertEquals(VarValue.of(3.0), env.lookup("Weapon").lookup("Mult"));
+        assertEquals(VarValue.of(1.0), env.lookup("Other").lookup("Damage"));
         assertEquals(1.0, lookup(env, "Damage"));
     }
 
@@ -160,7 +163,7 @@ class VarEnvBuilderTest {
         List<UnresolvedExpression> errors = new ArrayList<>();
         VarEnv env = build(List.of(
                 vars("Globals.vars", "{ \"Base\": 10 }"),
-                host("Weapon.patch", "{ \"$Vars\": { \"Damage\": \"$Base + 5\" }, \"Ignored\": 99 }")), errors);
+                host("Weapon.patch", "{ \"$Vars\": { \"Damage#\": \"$Base + 5\" }, \"Ignored\": 99 }")), errors);
         assertTrue(errors.isEmpty());
         assertEquals(15.0, lookup(env, "Weapon.Damage"));
         assertThrows(ExpressionException.class, () -> lookup(env, "Weapon.Ignored"));
@@ -185,16 +188,70 @@ class VarEnvBuilderTest {
     @Test
     void diagnosticsNameTheVariable() {
         List<UnresolvedExpression> errors = new ArrayList<>();
-        build(List.of(vars("Adamantite.vars", "{ \"Bad\": \"$Missing\" }")), errors);
+        build(List.of(vars("Adamantite.vars", "{ \"Bad#\": \"$Missing\" }")), errors);
         assertEquals(1, errors.size());
         assertEquals("$Adamantite.Bad", errors.get(0).where());
     }
 
     @Test
-    void nonNumericGlobalRecordsError() {
+    void nonPrimitiveVariableRecordsError() {
         List<UnresolvedExpression> errors = new ArrayList<>();
-        VarEnv env = build(List.of(vars("Globals.vars", "{ \"Bad\": \"text\" }")), errors);
+        VarEnv env = build(List.of(vars("Globals.vars", "{ \"Bad\": [1, 2] }")), errors);
         assertEquals(1, errors.size());
         assertThrows(ExpressionException.class, () -> lookup(env, "Bad"));
+    }
+
+    @Test
+    void plainStringIsTextEvenWhenItLooksLikeAFormula() throws ExpressionException {
+        List<UnresolvedExpression> errors = new ArrayList<>();
+        VarEnv env = build(List.of(
+                vars("Globals.vars", "{ \"Node\": \"Sign\" }"),
+                vars("Iron.vars", "{ \"Mana\": 10, \"Raw\": \"$Mana * 2\" }")), errors);
+        assertTrue(errors.isEmpty());
+        assertEquals(VarValue.of("Sign"), value(env, "Node"));
+        assertEquals(VarValue.of("$Mana * 2"), value(env, "Iron.Raw"));
+    }
+
+    @Test
+    void formulaUsesItsOwnFileAndGlobals() throws ExpressionException {
+        List<UnresolvedExpression> errors = new ArrayList<>();
+        VarEnv env = build(List.of(
+                vars("Globals.vars", "{ \"Mult\": 2 }"),
+                vars("Iron.vars", "{ \"Text#\": \"Mana Amount: $Mana\", \"Double#\": \"$Mana * $Mult\", "
+                        + "\"Qualified#\": \"$Iron.Mana + $Globals.Mult\", \"Mana\": 10 }")), errors);
+        assertTrue(errors.isEmpty());
+        assertEquals(VarValue.of("Mana Amount: 10"), value(env, "Iron.Text"));
+        assertEquals(VarValue.of(20.0), value(env, "Iron.Double"));
+        assertEquals(VarValue.of(12.0), value(env, "Iron.Qualified"));
+    }
+
+    @Test
+    void globalsFormulasUseOtherGlobals() throws ExpressionException {
+        List<UnresolvedExpression> errors = new ArrayList<>();
+        VarEnv env = build(List.of(vars("Globals.vars",
+                "{ \"Total#\": \"$Base * $Mult\", \"Base\": 5, \"Mult\": 3 }")), errors);
+        assertTrue(errors.isEmpty());
+        assertEquals(15.0, lookup(env, "Total"));
+    }
+
+    @Test
+    void circularReferencesAreReported() {
+        List<UnresolvedExpression> errors = new ArrayList<>();
+        VarEnv env = build(List.of(vars("Iron.vars",
+                "{ \"A#\": \"$B + 1\", \"B#\": \"$A + 1\", \"Self#\": \"$Self\", \"Fine\": 1 }")), errors);
+        assertEquals(3, errors.size());
+        assertTrue(errors.get(0).reason().contains("circular reference"));
+        assertTrue(errors.get(0).reason().contains("$Iron.A -> $Iron.B -> $Iron.A"));
+        assertThrows(ExpressionException.class, () -> lookup(env, "Iron.A"));
+        assertDoesNotThrow(() -> lookup(env, "Iron.Fine"));
+    }
+
+    @Test
+    void laterHashKeyOverridesEarlierPlainKey() throws ExpressionException {
+        List<UnresolvedExpression> errors = new ArrayList<>();
+        VarEnv env = build(List.of(
+                vars("Globals.vars", "{ \"X\": 1 }"),
+                vars("Globals.vars", "{ \"X#\": \"2 + 2\" }")), errors);
+        assertEquals(4.0, lookup(env, "X"));
     }
 }

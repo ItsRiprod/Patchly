@@ -29,7 +29,17 @@ public interface MergeContext {
 
     void stripElementMeta(@Nonnull JsonObject element);
 
-    void withArrayKey(@Nonnull String baseKey, @Nonnull Runnable body);
+    void withKey(@Nonnull String key, @Nonnull Runnable body);
+
+    @Nonnull
+    JsonObject newChild(@Nonnull JsonObject parent, @Nonnull String key);
+
+    @Nonnull
+    JsonObject newElement(@Nonnull JsonArray array);
+
+    void addChildDefault(@Nonnull JsonObject owner, @Nullable String key, @Nonnull JsonObject value);
+
+    void mergeDefault(@Nonnull JsonObject target, @Nonnull JsonObject value, @Nullable String key);
 
     boolean isGatedOut(@Nonnull JsonObject patchObject);
 

@@ -30,10 +30,11 @@ public abstract class ArrayAddOperator implements MergeOperator {
         JsonArray base = (existing != null && existing.isJsonArray())
                 ? existing.getAsJsonArray()
                 : new JsonArray();
+        if (existing == null || !existing.isJsonArray()) target.add(baseKey, base);
 
         int boundary = base.size();
         JsonArray additions = new JsonArray();
-        ctx.withArrayKey(baseKey, () -> collect(patchArray, base, boundary, additions, ctx));
+        ctx.withKey(baseKey, () -> collect(patchArray, base, boundary, additions, ctx));
 
         if (front()) {
             JsonArray result = new JsonArray();
@@ -60,13 +61,13 @@ public abstract class ArrayAddOperator implements MergeOperator {
                     onLocatorHit(base, plan.targetIndices(), plan.cleanPayload(), ctx);
                     continue;
                 }
-                JsonObject seeded = new JsonObject();
+                JsonObject seeded = ctx.newElement(base);
                 ctx.mergeObject(seeded, plan.cleanPayload());
                 candidate = seeded;
             } else if (patchEl.isJsonObject()) {
                 JsonObject stripped = patchEl.getAsJsonObject().deepCopy();
                 ctx.stripElementMeta(stripped);
-                JsonObject merged = new JsonObject();
+                JsonObject merged = ctx.newElement(base);
                 ctx.mergeObject(merged, stripped);
                 candidate = merged;
             } else {

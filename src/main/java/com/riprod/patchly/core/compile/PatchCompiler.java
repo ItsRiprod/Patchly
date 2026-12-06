@@ -12,6 +12,7 @@ import com.riprod.patchly.core.vars.ComputeOperator;
 import com.riprod.patchly.core.vars.ExpressionEvaluator.VarLookup;
 import com.riprod.patchly.core.vars.VarEnv;
 import com.riprod.patchly.core.vars.VarEnvBuilder;
+import com.riprod.patchly.core.vars.VarValue;
 import com.riprod.patchly.source.BasePolicy;
 
 import javax.annotation.Nonnull;
@@ -67,10 +68,10 @@ public final class PatchCompiler {
         }
 
         List<Ordered> keptGlobals = gateVars(globalVars, roots, ctx, gated, expressions);
-        Map<String, Double> globals = VarEnvBuilder.buildGlobals(sourcesOf(keptGlobals), expressions);
+        Map<String, VarValue> globals = VarEnvBuilder.buildGlobals(sourcesOf(keptGlobals), expressions);
         VarLookup globalsOnly = new VarEnv(globals, Map.of()).lookup(VarEnv.GLOBAL_SCOPE);
         List<Ordered> keptScoped = gateVars(scopedVars, roots, PatchContext.withVars(ctx, globalsOnly), gated, expressions);
-        VarEnv env = new VarEnv(globals, VarEnvBuilder.buildScopes(globalsOnly, sourcesOf(keptScoped), expressions));
+        VarEnv env = new VarEnv(globals, VarEnvBuilder.buildScopes(globals, sourcesOf(keptScoped), expressions));
         PatchContext ctxFull = PatchContext.withVars(ctx, env.lookup(VarEnv.GLOBAL_SCOPE));
 
         Map<Path, Ordered> keptHosts = new HashMap<>();

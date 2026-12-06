@@ -5,6 +5,7 @@ import com.riprod.patchly.core.directive.PatchContext;
 import com.riprod.patchly.core.directive.RootDirective;
 import com.riprod.patchly.core.vars.ExpressionEvaluator;
 import com.riprod.patchly.core.vars.ExpressionException;
+import com.riprod.patchly.core.vars.Formula;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -35,15 +36,13 @@ public final class RequiresDirective implements RootDirective {
     public static List<Diagnostic> diagnose(@Nonnull JsonElement markerValue, @Nonnull PatchContext ctx) {
         List<Diagnostic> out = new ArrayList<>();
         for (String clause : clauses(markerValue)) {
-            for (String literal : clause.split(",")) {
-                String s = literal.trim();
-                if (s.isEmpty()) continue;
-                String entry = stripNegation(s);
+            for (String literal : literals(clause)) {
+                String entry = stripNegation(literal);
                 if (isPackLiteral(entry)) continue;
                 try {
-                    ExpressionEvaluator.eval(entry, ctx.vars());
+                    ExpressionEvaluator.evaluate(entry, ctx.vars()).number();
                 } catch (ExpressionException e) {
-                    out.add(new Diagnostic(s, e.getMessage(), e.missingScope()));
+                    out.add(new Diagnostic(literal, e.getMessage(), e.missingScope()));
                 }
             }
         }
@@ -64,14 +63,40 @@ public final class RequiresDirective implements RootDirective {
     }
 
     private static boolean clauseSatisfied(@Nonnull String clause, @Nonnull PatchContext ctx) {
-        boolean sawLiteral = false;
-        for (String literal : clause.split(",")) {
-            String s = literal.trim();
-            if (s.isEmpty()) continue;
-            sawLiteral = true;
-            if (literalSatisfied(s, ctx)) return true;
+        List<String> literals = literals(clause);
+        for (String literal : literals) {
+            if (literalSatisfied(literal, ctx)) return true;
         }
-        return !sawLiteral;
+        return literals.isEmpty();
+    }
+
+    @Nonnull
+    private static List<String> literals(@Nonnull String clause) {
+        List<String> out = new ArrayList<>();
+        int depth = 0;
+        int start = 0;
+        int i = 0;
+        while (i < clause.length()) {
+            char c = clause.charAt(i);
+            if (c == '\'') {
+                int end = Formula.quoteEnd(clause, i);
+                if (end < 0) break;
+                i = end;
+                continue;
+            }
+            if (c == '(') {
+                depth++;
+            } else if (c == ')') {
+                depth--;
+            } else if (c == ',' && depth == 0) {
+                out.add(clause.substring(start, i).trim());
+                start = i + 1;
+            }
+            i++;
+        }
+        out.add(clause.substring(start).trim());
+        out.removeIf(String::isEmpty);
+        return out;
     }
 
     private static boolean literalSatisfied(@Nonnull String literal, @Nonnull PatchContext ctx) {
@@ -90,14 +115,26 @@ public final class RequiresDirective implements RootDirective {
 
     private static boolean expressionSatisfied(@Nonnull String entry, @Nonnull PatchContext ctx) {
         try {
-            return ExpressionEvaluator.eval(entry, ctx.vars()) > 0;
+            return ExpressionEvaluator.evaluate(entry, ctx.vars()).number() > 0;
         } catch (ExpressionException e) {
             return false;
         }
     }
 
     private static boolean isPackLiteral(@Nonnull String entry) {
-        return entry.indexOf(':') >= 0;
+        int i = 0;
+        while (i < entry.length()) {
+            char c = entry.charAt(i);
+            if (c == ':') return true;
+            if (c == '\'') {
+                int end = Formula.quoteEnd(entry, i);
+                if (end < 0) return false;
+                i = end;
+            } else {
+                i++;
+            }
+        }
+        return false;
     }
 
     @Nonnull

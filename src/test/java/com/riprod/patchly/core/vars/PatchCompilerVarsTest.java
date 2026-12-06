@@ -118,7 +118,7 @@ class PatchCompilerVarsTest {
     void patchGatedByScopedExpression() {
         CompileResult out = compile(ONLY_A,
                 src("Globals.vars", 0, "Globals.vars", VARS, "{ \"Mult\": 2 }"),
-                src("Adamantite.vars", 0, "Adamantite.vars", VARS, "{ \"Power\": \"$Mult * 3\" }"),
+                src("Adamantite.vars", 0, "Adamantite.vars", VARS, "{ \"Power#\": \"$Mult * 3\" }"),
                 src("X.patch", 1, "X.json", PATCH, "{ \"$Requires\": [\"$Adamantite.Power - 5\", \"Author:A\"], \"K\": 1 }"),
                 src("Y.patch", 1, "Y.json", PATCH, "{ \"$Requires\": [\"$Adamantite.Power - 6\"], \"K\": 1 }"));
         assertTrue(out.outputs().containsKey("X.json"));
@@ -132,7 +132,7 @@ class PatchCompilerVarsTest {
                 src("B/Globals.vars", 0, "B/Globals.vars", VARS, "{ \"$Requires\": \"Author:B\", \"FromB\": 1 }"),
                 src("C/Globals.vars", 0, "C/Globals.vars", VARS, "{ \"$Requires\": \"$FromA\", \"FromC\": 1 }"));
         var globals = out.vars().get("Globals");
-        assertEquals(1.0, globals.get("FromA"));
+        assertEquals(VarValue.of(1.0), globals.get("FromA"));
         assertFalse(globals.containsKey("FromB"));
         assertFalse(globals.containsKey("FromC"));
         assertTrue(gated(out, "C/Globals.vars"));
@@ -151,7 +151,7 @@ class PatchCompilerVarsTest {
                 src("Steel.vars", 0, "Steel.vars", VARS, "{ \"$Requires\": \"-$UseIron\", \"Power\": 9 }"),
                 src("X.patch", 1, "X.json", PATCH, "{ \"Amount#\": \"$Iron.Power\", \"Other#\": \"$Steel.Power\" }"));
         assertFalse(out.vars().containsKey("Iron"));
-        assertEquals(9.0, out.vars().get("Steel").get("Power"));
+        assertEquals(VarValue.of(9.0), out.vars().get("Steel").get("Power"));
         assertTrue(gated(out, "Iron.vars"));
         assertEquals(1, out.unresolvedExpressions().size());
         CompileResult.UnresolvedExpression ue = out.unresolvedExpressions().get(0);
@@ -222,7 +222,7 @@ class PatchCompilerVarsTest {
         JsonObject other = out.outputs().get("Other.json");
         assertEquals(1, other.get("Bare").getAsInt());
         assertEquals(17, other.get("Qualified").getAsInt());
-        assertEquals(15.0, out.vars().get("Weapon").get("Damage"));
+        assertEquals(VarValue.of(15.0), out.vars().get("Weapon").get("Damage"));
     }
 
     @Test
@@ -309,5 +309,26 @@ class PatchCompilerVarsTest {
         assertEquals(1, out.outputs().get("X.json").get("K").getAsInt());
         assertFalse(out.outputs().get("X.json").has("$Vars"));
         assertTrue(out.unresolvedExpressions().stream().anyMatch(ue -> ue.where().equals("Dir/_.batch:$Vars")));
+    }
+
+    @Test
+    void hexknightsArmorFormulasCompileUnchanged() {
+        List<PatchSource> sources = List.of(
+                src("Armor/Armor.vars", 0, "Armor/Armor.vars", VARS,
+                        "{ \"Spread_Head\": 0.15, \"Mult_Mana\": 1.0, \"Mult_Volatility\": 1.0 }"),
+                src("Armor/Cloth_Wool/Cloth_Wool.vars", 0, "Armor/Cloth_Wool/Cloth_Wool.vars", VARS,
+                        "{ \"Mana\": 40, \"Volatility\": 23 }"),
+                src("Armor/Cloth_Wool/Armor_Cloth_Wool_Head.patch", 1, "Armor_Cloth_Wool_Head.json", PATCH,
+                        "{ \"Armor\": { \"StatModifiers\": {"
+                                + " \"Mana?\": [ { \"Amount#\": \"round($Cloth_Wool.Mana * $Armor.Spread_Head * $Armor.Mult_Mana)\","
+                                + " \"CalculationType\": \"Additive\" } ],"
+                                + " \"Volatility?\": [ { \"Amount#\": \"round($Cloth_Wool.Volatility * $Armor.Spread_Head"
+                                + " * $Armor.Mult_Volatility * 2) / 2\", \"CalculationType\": \"Additive\" } ] } } }"));
+        CompileResult out = new PatchCompiler().compile(sources, t -> new BaseResolver.ResolvedBase(t, parse("{}")), ALL, TABLE);
+        assertTrue(out.unresolvedExpressions().isEmpty());
+        JsonObject mods = out.outputs().get("Armor_Cloth_Wool_Head.json")
+                .getAsJsonObject("Armor").getAsJsonObject("StatModifiers");
+        assertEquals("6", mods.getAsJsonArray("Mana").get(0).getAsJsonObject().get("Amount").toString());
+        assertEquals("3.5", mods.getAsJsonArray("Volatility").get(0).getAsJsonObject().get("Amount").toString());
     }
 }

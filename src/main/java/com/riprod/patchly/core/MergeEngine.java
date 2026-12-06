@@ -21,6 +21,7 @@ public final class MergeEngine implements MergeContext {
     private final ImportResolver importResolver;
     private final String fromTarget;
     private final List<String> path = new ArrayList<>();
+    private final List<ChildDefault> childDefaults = new ArrayList<>();
     private ElementDirective activeLocator;
     private JsonObject activeElement;
 
@@ -38,6 +39,15 @@ public final class MergeEngine implements MergeContext {
 
     @Override
     public void mergeObject(@Nonnull JsonObject target, @Nonnull JsonObject patch) {
+        int frame = childDefaults.size();
+        try {
+            applyPatch(target, patch);
+        } finally {
+            childDefaults.subList(frame, childDefaults.size()).clear();
+        }
+    }
+
+    private void applyPatch(@Nonnull JsonObject target, @Nonnull JsonObject patch) {
         for (ObjectDirective d : table.directives().objectDirectives()) {
             JsonElement marker = patch.get(d.markerKey());
             if (marker != null) d.apply(target, marker, this);
@@ -76,7 +86,49 @@ public final class MergeEngine implements MergeContext {
         return importResolver == null ? null : importResolver.resolve(fromTarget, ref);
     }
 
+    @Nonnull
+    @Override
+    public JsonObject newChild(@Nonnull JsonObject parent, @Nonnull String key) {
+        JsonObject child = new JsonObject();
+        for (JsonObject value : defaultsFor(parent)) mergeDefault(child, value, key);
+        return child;
+    }
+
+    @Nonnull
+    @Override
+    public JsonObject newElement(@Nonnull JsonArray array) {
+        JsonObject element = new JsonObject();
+        for (JsonObject value : defaultsFor(array)) mergeDefault(element, value, null);
+        return element;
+    }
+
+    @Override
+    public void mergeDefault(@Nonnull JsonObject target, @Nonnull JsonObject value, @Nullable String key) {
+        if (key == null) applyPatch(target, value);
+        else withKey(key, () -> applyPatch(target, value));
+    }
+
+    @Override
+    public void addChildDefault(@Nonnull JsonObject owner, @Nullable String key, @Nonnull JsonObject value) {
+        childDefaults.add(new ChildDefault(owner, key, value));
+    }
+
+    @Nonnull
+    private List<JsonObject> defaultsFor(@Nonnull JsonElement container) {
+        List<JsonObject> found = new ArrayList<>();
+        for (ChildDefault d : childDefaults) {
+            if (d.container() == container) found.add(d.value());
+        }
+        return found;
+    }
+
     private record Resolved(String key, MergeOperator operator) {}
+
+    private record ChildDefault(JsonObject owner, String key, JsonObject value) {
+        JsonElement container() {
+            return key == null ? owner : owner.get(key);
+        }
+    }
 
     @Override
     public void mergeAtIndex(@Nonnull JsonArray base, int index, @Nonnull JsonElement element) {
@@ -85,17 +137,17 @@ public final class MergeEngine implements MergeContext {
             if (baseEl.isJsonObject() && element.isJsonObject()) {
                 mergeObject(baseEl.getAsJsonObject(), element.getAsJsonObject());
             } else {
-                base.set(index, resolved(element));
+                base.set(index, resolved(base, element));
             }
         } else {
-            base.add(resolved(element));
+            base.add(resolved(base, element));
         }
     }
 
     @Nonnull
-    private JsonElement resolved(@Nonnull JsonElement element) {
+    private JsonElement resolved(@Nonnull JsonArray base, @Nonnull JsonElement element) {
         if (!element.isJsonObject()) return element.deepCopy();
-        JsonObject out = new JsonObject();
+        JsonObject out = newElement(base);
         mergeObject(out, element.getAsJsonObject());
         return out;
     }
@@ -103,12 +155,12 @@ public final class MergeEngine implements MergeContext {
     @Override
     public void runArrayMerge(@Nonnull JsonObject target, @Nonnull String baseKey,
                               @Nonnull JsonArray patchArray, @Nonnull MergeOperator operator) {
-        withArrayKey(baseKey, () -> runElements(target, baseKey, patchArray, operator));
+        withKey(baseKey, () -> runElements(target, baseKey, patchArray, operator));
     }
 
     @Override
-    public void withArrayKey(@Nonnull String baseKey, @Nonnull Runnable body) {
-        path.add(baseKey);
+    public void withKey(@Nonnull String key, @Nonnull Runnable body) {
+        path.add(key);
         try {
             body.run();
         } finally {

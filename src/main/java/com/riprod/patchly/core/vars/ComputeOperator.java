@@ -3,7 +3,6 @@ package com.riprod.patchly.core.vars;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonPrimitive;
 import com.riprod.patchly.core.MergeContext;
 import com.riprod.patchly.core.MergeOperator;
 import com.riprod.patchly.core.compile.CompileResult.UnresolvedExpression;
@@ -14,7 +13,6 @@ import java.util.List;
 
 public final class ComputeOperator implements MergeOperator {
     public static final String SUFFIX = "#";
-    private static final double MAX_SAFE_INTEGER = 9007199254740992.0;
 
     private final List<UnresolvedExpression> errors;
 
@@ -37,13 +35,13 @@ public final class ComputeOperator implements MergeOperator {
     public void apply(@Nonnull JsonObject target, @Nonnull String baseKey,
                       @Nonnull JsonElement patchValue, @Nonnull MergeContext ctx) {
         if (patchValue.isJsonPrimitive() && patchValue.getAsJsonPrimitive().isNumber()) {
-            target.add(baseKey, numberPrimitive(patchValue.getAsDouble()));
+            target.add(baseKey, VarValue.of(patchValue.getAsDouble()).toJson());
             return;
         }
         if (patchValue.isJsonPrimitive() && patchValue.getAsJsonPrimitive().isString()) {
             String expression = patchValue.getAsString();
             try {
-                target.add(baseKey, numberPrimitive(ExpressionEvaluator.eval(expression, ctx.vars())));
+                target.add(baseKey, Formula.evaluate(expression, ctx.vars()).toJson());
             } catch (ExpressionException e) {
                 record(ctx, baseKey, expression, e.getMessage(), e.missingScope());
                 target.add(baseKey + SUFFIX, patchValue.deepCopy());
@@ -69,13 +67,5 @@ public final class ComputeOperator implements MergeOperator {
         String path = String.join("/", ctx.currentPath());
         String where = path.isEmpty() ? baseKey + SUFFIX : path + "/" + baseKey + SUFFIX;
         errors.add(new UnresolvedExpression(where, expression, reason, null, missingScope));
-    }
-
-    @Nonnull
-    private static JsonPrimitive numberPrimitive(double value) {
-        if (value == Math.rint(value) && Math.abs(value) < MAX_SAFE_INTEGER) {
-            return new JsonPrimitive((long) value);
-        }
-        return new JsonPrimitive(value);
     }
 }

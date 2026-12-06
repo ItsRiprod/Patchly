@@ -95,10 +95,13 @@ turns the rebalance on for everyone without touching a single patch.
 - **Unknown variables evaluate false.** A typo gates the source, and `/patchly explain <target>`
   shows the failing entry and the reason, so a typo looks different from a flag that is
   deliberately off.
+- **Text flags compare with `==`.** A text variable is not a condition by itself, but
+  `"$Biome == 'Desert'"` and `"$Biome != 'Desert'"` are. Commas and colons inside quotes stay part
+  of the entry, so `"$Name != 'a:b, c'"` is one expression, not a pack id or an OR.
 - **What may gate what.** `Globals.vars` may only be gated by packs. A named `.vars` may be gated by
   packs and globals. `.patch`, `.put`, and `.batch` may use every scope. A gated-out named scope is
   absent, so a patch referencing `$Scope.Name` records an unresolved expression, and `explain`
   points at the `.vars` that was gated and why.
-- **Java mods can read flags.** `PatchlyVars.getFlag("HeavyArmor")` works from any Patchly copy in
+- **Java mods can read flags.** `PatchlyAPI.getFlag("HeavyArmor")` works from any Patchly copy in
   the JVM. See [For Mod Developers](Mod-Developers).
 - **`/patchly vars`** prints every resolved scope and value.

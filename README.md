@@ -82,6 +82,22 @@ An item that already has `Mana` keeps it; one without gets `200`. Presence-based
 any value type, and it is decided per key. This is the only way to let the base win - `$Priority`
 only orders patches against each other, never against the base.
 
+### Every child with `*`
+
+Suffix a key with `*` to apply one value to every child of it: every key when it is an object, every element when it is an array. Inside an object, a bare `"*"` key does the same for that object:
+
+```json
+{
+  "Drops*": { "Quantity": 25 },
+  "Definitions": {
+    "Written_Heart": { "Z": 1 },
+    "*": { "Z": 0 }
+  }
+}
+```
+
+Every drop gets `Quantity: 25`, and every state gets `Z: 0` except `Written_Heart`, because a key you name in the same patch wins. The value is a normal patch applied once per child (`+`, `~`, `?`, `#`, `$Import` and nested `*` all work inside it), it only reaches children of the same type, and entries the same patch adds get it underneath their own keys.
+
 ### `$Requires` - only apply if specific packs are installed
 
 Single pack:
@@ -224,16 +240,17 @@ If both standalone `Patchly.jar` and a bundling mod are installed in the same JV
 
 ### Reading variables and flags from Java
 
-`PatchlyVars` is a static API that works from any copy of Patchly, including one that lost the election, because the active copy publishes the resolved variables through JDK objects shared across the JVM:
+`PatchlyAPI` is a static API that works from any copy of Patchly, including one that lost the election, because the active copy publishes the resolved variables through JDK objects shared across the JVM:
 
 ```java
-import com.riprod.patchly.api.PatchlyVars;
+import com.riprod.patchly.api.PatchlyAPI;
 
-PatchlyVars.getFlag("AssetIsEnabled");      // true when the global is > 0
-PatchlyVars.getNumber("Adamantite.Mana");   // 0 when missing
-PatchlyVars.get();                          // Map<scope, Map<name, value>>, globals under "Globals"
-PatchlyVars.whenReady().thenAccept(vars -> ...);   // completes after the first rebuild
-PatchlyVars.onChange(vars -> ...);                 // fires only when the resolved map actually changed
+PatchlyAPI.getFlag("AssetIsEnabled");      // true when the global is > 0
+PatchlyAPI.getNumber("Adamantite.Mana");   // 0 when missing
+PatchlyAPI.getString("Adamantite.Node");   // null when missing or not text
+PatchlyAPI.get();                          // number variables: Map<scope, Map<name, value>>, globals under "Globals"
+PatchlyAPI.whenReady().thenAccept(vars -> ...);   // completes after the first rebuild
+PatchlyAPI.onChange(vars -> ...);                 // fires when any resolved variable actually changed
 ```
 
 Variables are empty until Patchly's first rebuild after `LoadAssetEvent`, so a read during `setup()` sees nothing; use `whenReady()` for boot-time work. Change listeners run on whichever thread triggered the rebuild (it may be the file watcher), so dispatch to a world thread yourself. `/patchly vars` prints the current snapshot.

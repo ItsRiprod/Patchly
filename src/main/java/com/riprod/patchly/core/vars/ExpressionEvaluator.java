@@ -3,127 +3,168 @@ package com.riprod.patchly.core.vars;
 import javax.annotation.Nonnull;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 public final class ExpressionEvaluator {
     @FunctionalInterface
     public interface VarLookup {
-        double lookup(@Nonnull String ref) throws ExpressionException;
+        @Nonnull
+        VarValue lookup(@Nonnull String ref) throws ExpressionException;
     }
+
+    @FunctionalInterface
+    public interface Expression {
+        @Nonnull
+        VarValue eval(@Nonnull VarLookup lookup) throws ExpressionException;
+    }
+
+    private static final Map<String, Integer> ARITY = Map.of(
+            "round", 1, "floor", 1, "ceil", 1, "abs", 1, "int", 1,
+            "min", -1, "max", -1, "clamp", 3);
 
     private final String src;
-    private final VarLookup lookup;
     private int pos;
 
-    private ExpressionEvaluator(@Nonnull String src, @Nonnull VarLookup lookup) {
+    private ExpressionEvaluator(@Nonnull String src) {
         this.src = src;
-        this.lookup = lookup;
     }
 
-    public static double eval(@Nonnull String expr, @Nonnull VarLookup lookup) throws ExpressionException {
-        ExpressionEvaluator e = new ExpressionEvaluator(expr, lookup);
-        e.skipWs();
-        if (e.pos >= e.src.length()) throw new ExpressionException("empty expression");
-        double value = e.parseExpr();
-        e.skipWs();
-        if (e.pos < e.src.length()) {
-            throw new ExpressionException("unexpected input '" + e.src.substring(e.pos) + "' in \"" + expr + "\"");
+    @Nonnull
+    public static VarValue evaluate(@Nonnull String expr, @Nonnull VarLookup lookup) throws ExpressionException {
+        return parse(expr).eval(lookup);
+    }
+
+    @Nonnull
+    public static Expression parse(@Nonnull String expr) throws ExpressionException {
+        ExpressionEvaluator p = new ExpressionEvaluator(expr);
+        p.skipWs();
+        if (p.pos >= p.src.length()) throw ExpressionException.syntax("empty expression");
+        Expression root = p.parseComparison();
+        p.skipWs();
+        if (p.pos < p.src.length()) {
+            throw ExpressionException.syntax("unexpected input '" + p.src.substring(p.pos) + "' in \"" + expr + "\"");
         }
-        if (!Double.isFinite(value)) throw new ExpressionException("non-finite result in \"" + expr + "\"");
-        return value;
+        return lookup -> {
+            VarValue value = root.eval(lookup);
+            if (value instanceof VarValue.Num n && !Double.isFinite(n.value())) {
+                throw new ExpressionException("non-finite result in \"" + expr + "\"");
+            }
+            return value;
+        };
     }
 
-    private double parseExpr() throws ExpressionException {
-        double value = parseTerm();
+    private Expression parseComparison() throws ExpressionException {
+        Expression left = parseSum();
+        while (true) {
+            skipWs();
+            boolean equal = src.startsWith("==", pos);
+            if (!equal && !src.startsWith("!=", pos)) return left;
+            pos += 2;
+            Expression l = left;
+            Expression r = parseSum();
+            left = lookup -> VarValue.of(sameValue(l.eval(lookup), r.eval(lookup)) == equal ? 1.0 : 0.0);
+        }
+    }
+
+    private Expression parseSum() throws ExpressionException {
+        Expression left = parseTerm();
         while (true) {
             skipWs();
             char c = peek();
-            if (c == '+') {
-                pos++;
-                value += parseTerm();
-            } else if (c == '-') {
-                pos++;
-                value -= parseTerm();
-            } else {
-                return value;
-            }
+            if (c != '+' && c != '-') return left;
+            pos++;
+            Expression l = left;
+            Expression r = parseTerm();
+            left = c == '+' ? lookup -> add(l.eval(lookup), r.eval(lookup))
+                    : lookup -> VarValue.of(l.eval(lookup).number() - r.eval(lookup).number());
         }
     }
 
-    private double parseTerm() throws ExpressionException {
-        double value = parseFactor();
+    private Expression parseTerm() throws ExpressionException {
+        Expression left = parseFactor();
         while (true) {
             skipWs();
             char c = peek();
-            if (c == '*') {
-                pos++;
-                value *= parseFactor();
-            } else if (c == '/') {
-                pos++;
-                double divisor = parseFactor();
-                if (divisor == 0.0) throw new ExpressionException("division by zero in \"" + src + "\"");
-                value /= divisor;
-            } else {
-                return value;
-            }
+            if (c != '*' && c != '/') return left;
+            pos++;
+            Expression l = left;
+            Expression r = parseFactor();
+            left = c == '*' ? lookup -> VarValue.of(l.eval(lookup).number() * r.eval(lookup).number())
+                    : lookup -> divide(l.eval(lookup).number(), r.eval(lookup).number());
         }
     }
 
-    private double parseFactor() throws ExpressionException {
+    private Expression parseFactor() throws ExpressionException {
         skipWs();
         char c = peek();
         if (c == '-') {
             pos++;
-            return -parseFactor();
+            Expression inner = parseFactor();
+            return lookup -> VarValue.of(-inner.eval(lookup).number());
         }
         if (c == '+') {
             pos++;
-            return parseFactor();
+            Expression inner = parseFactor();
+            return lookup -> VarValue.of(inner.eval(lookup).number());
         }
         if (c == '(') {
             pos++;
-            double value = parseExpr();
+            Expression inner = parseComparison();
             expect(')');
-            return value;
+            return inner;
         }
-        if (c == '$') {
-            return parseVarRef();
+        if (c == '$') return parseVarRef();
+        if (c == '\'') {
+            VarValue text = VarValue.of(readQuoted());
+            return lookup -> text;
         }
         if (isDigit(c) || c == '.') {
-            return parseNumber();
+            VarValue number = VarValue.of(parseNumber());
+            return lookup -> number;
         }
-        if (isIdentStart(c)) {
-            return parseFunctionCall();
-        }
-        throw new ExpressionException("unexpected character '" + c + "' at position " + pos + " in \"" + src + "\"");
+        if (isIdentStart(c)) return parseFunctionCall();
+        if (c == '\0') throw ExpressionException.syntax("unexpected end of \"" + src + "\"");
+        throw ExpressionException.syntax("unexpected character '" + c + "' at position " + pos + " in \"" + src + "\"");
     }
 
-    private double parseVarRef() throws ExpressionException {
+    private Expression parseVarRef() throws ExpressionException {
         pos++;
         StringBuilder ref = new StringBuilder(readIdent("variable name"));
         if (peek() == '.') {
             pos++;
             ref.append('.').append(readIdent("variable name"));
         }
-        return lookup.lookup(ref.toString());
+        String name = ref.toString();
+        return lookup -> lookup.lookup(name);
     }
 
-    private double parseFunctionCall() throws ExpressionException {
+    private Expression parseFunctionCall() throws ExpressionException {
         String name = readIdent("function name");
+        Integer arity = ARITY.get(name);
+        if (arity == null) throw ExpressionException.syntax("unknown function '" + name + "' in \"" + src + "\"");
         skipWs();
         expect('(');
-        List<Double> args = new ArrayList<>();
+        List<Expression> args = new ArrayList<>();
         skipWs();
         if (peek() != ')') {
-            args.add(parseExpr());
+            args.add(parseComparison());
             skipWs();
             while (peek() == ',') {
                 pos++;
-                args.add(parseExpr());
+                args.add(parseComparison());
                 skipWs();
             }
         }
         expect(')');
-        return applyFunction(name, args);
+        if (arity >= 0 && args.size() != arity) {
+            throw new ExpressionException(name + "() expects " + arity + " argument(s), got " + args.size());
+        }
+        if (args.isEmpty()) throw new ExpressionException(name + "() expects at least 1 argument(s), got 0");
+        return lookup -> {
+            double[] values = new double[args.size()];
+            for (int i = 0; i < values.length; i++) values[i] = args.get(i).eval(lookup).number();
+            return VarValue.of(applyFunction(name, values));
+        };
     }
 
     private double parseNumber() throws ExpressionException {
@@ -137,54 +178,63 @@ public final class ExpressionEvaluator {
         try {
             return Double.parseDouble(text);
         } catch (NumberFormatException e) {
-            throw new ExpressionException("malformed number '" + text + "' in \"" + src + "\"");
-        }
-    }
-
-    private static double applyFunction(@Nonnull String name, @Nonnull List<Double> args) throws ExpressionException {
-        switch (name) {
-            case "round":
-                return Math.rint(arg(name, args, 1).get(0));
-            case "floor":
-                return Math.floor(arg(name, args, 1).get(0));
-            case "ceil":
-                return Math.ceil(arg(name, args, 1).get(0));
-            case "abs":
-                return Math.abs(arg(name, args, 1).get(0));
-            case "int":
-                return (double) (long) arg(name, args, 1).get(0).doubleValue();
-            case "min": {
-                requireAtLeast(name, args, 1);
-                double m = args.get(0);
-                for (double v : args) m = Math.min(m, v);
-                return m;
-            }
-            case "max": {
-                requireAtLeast(name, args, 1);
-                double m = args.get(0);
-                for (double v : args) m = Math.max(m, v);
-                return m;
-            }
-            case "clamp": {
-                arg(name, args, 3);
-                return Math.min(Math.max(args.get(0), args.get(1)), args.get(2));
-            }
-            default:
-                throw new ExpressionException("unknown function '" + name + "'");
+            throw ExpressionException.syntax("malformed number '" + text + "' in \"" + src + "\"");
         }
     }
 
     @Nonnull
-    private static List<Double> arg(@Nonnull String name, @Nonnull List<Double> args, int arity) throws ExpressionException {
-        if (args.size() != arity) {
-            throw new ExpressionException(name + "() expects " + arity + " argument(s), got " + args.size());
-        }
-        return args;
+    private String readQuoted() throws ExpressionException {
+        int end = Formula.quoteEnd(src, pos);
+        if (end < 0) throw ExpressionException.syntax("unclosed quote in \"" + src + "\"");
+        String text = Formula.unquote(src, pos, end);
+        pos = end;
+        return text;
     }
 
-    private static void requireAtLeast(@Nonnull String name, @Nonnull List<Double> args, int min) throws ExpressionException {
-        if (args.size() < min) {
-            throw new ExpressionException(name + "() expects at least " + min + " argument(s), got " + args.size());
+    @Nonnull
+    private static VarValue add(@Nonnull VarValue left, @Nonnull VarValue right) throws ExpressionException {
+        if (left instanceof VarValue.Text || right instanceof VarValue.Text) {
+            return VarValue.of(left.text() + right.text());
+        }
+        return VarValue.of(left.number() + right.number());
+    }
+
+    @Nonnull
+    private VarValue divide(double dividend, double divisor) throws ExpressionException {
+        if (divisor == 0.0) throw new ExpressionException("division by zero in \"" + src + "\"");
+        return VarValue.of(dividend / divisor);
+    }
+
+    private static boolean sameValue(@Nonnull VarValue left, @Nonnull VarValue right) throws ExpressionException {
+        if (left instanceof VarValue.Num l && right instanceof VarValue.Num r) return l.value() == r.value();
+        if (left instanceof VarValue.Text l && right instanceof VarValue.Text r) return l.value().equals(r.value());
+        throw new ExpressionException("cannot compare " + left.display() + " with " + right.display());
+    }
+
+    private static double applyFunction(@Nonnull String name, @Nonnull double[] args) {
+        switch (name) {
+            case "round":
+                return Math.rint(args[0]);
+            case "floor":
+                return Math.floor(args[0]);
+            case "ceil":
+                return Math.ceil(args[0]);
+            case "abs":
+                return Math.abs(args[0]);
+            case "int":
+                return (double) (long) args[0];
+            case "min": {
+                double m = args[0];
+                for (double v : args) m = Math.min(m, v);
+                return m;
+            }
+            case "max": {
+                double m = args[0];
+                for (double v : args) m = Math.max(m, v);
+                return m;
+            }
+            default:
+                return Math.min(Math.max(args[0], args[1]), args[2]);
         }
     }
 
@@ -192,13 +242,15 @@ public final class ExpressionEvaluator {
     private String readIdent(@Nonnull String what) throws ExpressionException {
         int start = pos;
         while (isIdentPart(peek())) pos++;
-        if (pos == start) throw new ExpressionException("expected " + what + " at position " + pos + " in \"" + src + "\"");
+        if (pos == start) {
+            throw ExpressionException.syntax("expected " + what + " at position " + pos + " in \"" + src + "\"");
+        }
         return src.substring(start, pos);
     }
 
     private void expect(char c) throws ExpressionException {
         skipWs();
-        if (peek() != c) throw new ExpressionException("expected '" + c + "' at position " + pos + " in \"" + src + "\"");
+        if (peek() != c) throw ExpressionException.syntax("expected '" + c + "' at position " + pos + " in \"" + src + "\"");
         pos++;
     }
 
@@ -214,11 +266,11 @@ public final class ExpressionEvaluator {
         return c >= '0' && c <= '9';
     }
 
-    private static boolean isIdentStart(char c) {
+    static boolean isIdentStart(char c) {
         return c == '_' || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
     }
 
-    private static boolean isIdentPart(char c) {
+    static boolean isIdentPart(char c) {
         return isIdentStart(c) || isDigit(c);
     }
 }
