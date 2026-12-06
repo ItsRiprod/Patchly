@@ -262,14 +262,14 @@ public final class PatchManager implements PatchChangeListener {
         }
         reportedDiagnostics = diagnostics;
         for (CompileResult.GatedSource gs : result.gatedSources()) {
-            if (gs.scope() == null) {
+            if (gs.batch() == null) {
                 LOGGER.atFine().log(
                         "[patcher] skipped %s (target %s): %s %s not satisfied",
                         gs.source(), gs.target(), gs.directive(), gs.condition());
             } else {
                 LOGGER.atFine().log(
                         "[patcher] skipped %s: scoped by %s whose %s %s is not satisfied",
-                        gs.source(), gs.scope(), gs.directive(), gs.condition());
+                        gs.source(), gs.batch(), gs.directive(), gs.condition());
             }
         }
 

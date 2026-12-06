@@ -1,52 +1,33 @@
 package com.riprod.patchly.core.vars;
 
 import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
+import com.riprod.patchly.core.MetaKeys;
 import com.riprod.patchly.core.compile.CompileResult.UnresolvedExpression;
 import com.riprod.patchly.core.compile.PatchSource;
 import com.riprod.patchly.core.vars.ExpressionEvaluator.VarLookup;
+import com.riprod.patchly.source.BasePolicy;
 
 import javax.annotation.Nonnull;
-import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 public final class VarEnvBuilder {
-    private static final String VARS_EXTENSION = ".vars";
-    private static final String META_PREFIX = "$";
+    public static final String VARS_KEY = "$Vars";
 
     private VarEnvBuilder() {}
-
-    @Nonnull
-    public static VarEnv build(@Nonnull List<PatchSource> envSources,
-            @Nonnull List<UnresolvedExpression> errors) {
-        List<PatchSource> globalSources = new ArrayList<>();
-        List<PatchSource> scopedSources = new ArrayList<>();
-        for (PatchSource source : envSources) {
-            if (isGlobals(source)) globalSources.add(source);
-            else scopedSources.add(source);
-        }
-        Map<String, Double> globals = buildGlobals(globalSources, errors);
-        return new VarEnv(globals, buildScopes(globals, scopedSources, errors));
-    }
-
-    public static boolean isGlobals(@Nonnull PatchSource source) {
-        return stemOf(source.id()).equals(VarEnv.GLOBAL_SCOPE);
-    }
 
     @Nonnull
     public static Map<String, Double> buildGlobals(@Nonnull List<PatchSource> globalSources,
             @Nonnull List<UnresolvedExpression> errors) {
         Map<String, Double> globals = new HashMap<>();
-        LinkedHashMap<String, JsonElement> globalRaw = accumulate(globalSources).get(VarEnv.GLOBAL_SCOPE);
+        LinkedHashMap<String, JsonElement> globalRaw = accumulate(globalSources, errors).get(VarEnv.GLOBAL_SCOPE);
         if (globalRaw == null) return globals;
         for (Map.Entry<String, JsonElement> entry : globalRaw.entrySet()) {
             Double number = asNumber(entry.getValue());
             if (number == null) {
-                String where = VarEnv.GLOBAL_SCOPE + VARS_EXTENSION + ":" + entry.getKey();
+                String where = label(VarEnv.GLOBAL_SCOPE, entry.getKey());
                 errors.add(new UnresolvedExpression(where, entry.getValue().toString(),
                         "global variable must be a plain number or boolean", where, null));
                 continue;
@@ -57,33 +38,41 @@ public final class VarEnvBuilder {
     }
 
     @Nonnull
-    public static Map<String, Map<String, Double>> buildScopes(@Nonnull Map<String, Double> globals,
+    public static Map<String, Map<String, Double>> buildScopes(@Nonnull VarLookup globalsOnly,
             @Nonnull List<PatchSource> scopedSources,
             @Nonnull List<UnresolvedExpression> errors) {
-        VarLookup globalsOnly = new VarEnv(globals, Map.of()).lookup();
         Map<String, Map<String, Double>> scopes = new HashMap<>();
-        for (Map.Entry<String, LinkedHashMap<String, JsonElement>> scope : accumulate(scopedSources).entrySet()) {
-            String stem = scope.getKey();
-            if (stem.equals(VarEnv.GLOBAL_SCOPE)) continue;
+        for (Map.Entry<String, LinkedHashMap<String, JsonElement>> scope : accumulate(scopedSources, errors).entrySet()) {
+            String name = scope.getKey();
+            if (name.equals(VarEnv.GLOBAL_SCOPE)) continue;
             Map<String, Double> resolved = new HashMap<>();
             for (Map.Entry<String, JsonElement> entry : scope.getValue().entrySet()) {
-                Double value = resolveScoped(entry.getValue(), globalsOnly,
-                        stem + VARS_EXTENSION + ":" + entry.getKey(), errors);
+                Double value = resolveScoped(entry.getValue(), globalsOnly, label(name, entry.getKey()), errors);
                 if (value != null) resolved.put(entry.getKey(), value);
             }
-            scopes.put(stem, resolved);
+            scopes.put(name, resolved);
         }
         return scopes;
     }
 
     @Nonnull
-    private static Map<String, LinkedHashMap<String, JsonElement>> accumulate(@Nonnull List<PatchSource> envSources) {
+    private static Map<String, LinkedHashMap<String, JsonElement>> accumulate(@Nonnull List<PatchSource> envSources,
+            @Nonnull List<UnresolvedExpression> errors) {
         Map<String, LinkedHashMap<String, JsonElement>> raw = new LinkedHashMap<>();
         for (PatchSource source : envSources) {
-            String stem = stemOf(source.id());
-            LinkedHashMap<String, JsonElement> scope = raw.computeIfAbsent(stem, k -> new LinkedHashMap<>());
-            for (Map.Entry<String, JsonElement> entry : source.patchJson().entrySet()) {
-                if (entry.getKey().startsWith(META_PREFIX)) continue;
+            JsonElement declared = source.kind().basePolicy() == BasePolicy.ENVIRONMENT
+                    ? source.patchJson() : source.patchJson().get(VARS_KEY);
+            if (declared == null) continue;
+            if (!declared.isJsonObject()) {
+                String where = source.id() + ":" + VARS_KEY;
+                errors.add(new UnresolvedExpression(where, declared.toString(),
+                        VARS_KEY + " must be an object of variables", where, null));
+                continue;
+            }
+            LinkedHashMap<String, JsonElement> scope =
+                    raw.computeIfAbsent(VarEnv.scopeOf(source.id().toString()), k -> new LinkedHashMap<>());
+            for (Map.Entry<String, JsonElement> entry : declared.getAsJsonObject().entrySet()) {
+                if (entry.getKey().startsWith(MetaKeys.PREFIX)) continue;
                 scope.put(entry.getKey(), entry.getValue());
             }
         }
@@ -117,8 +106,7 @@ public final class VarEnvBuilder {
     }
 
     @Nonnull
-    private static String stemOf(@Nonnull Path id) {
-        String name = id.getFileName().toString();
-        return name.endsWith(VARS_EXTENSION) ? name.substring(0, name.length() - VARS_EXTENSION.length()) : name;
+    private static String label(@Nonnull String scope, @Nonnull String name) {
+        return "$" + scope + "." + name;
     }
 }

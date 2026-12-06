@@ -54,6 +54,7 @@ A `.patch` is plain JSON. Every key you write is merged onto the matching key in
 | Delete a key | `"DamageResistance": null` | Removes that key from the merged asset. |
 | Gate on packs | `"$Requires": "Group:Name"` or `"Group:Name:>=1.2.0"` or `[...]` | Patch applies only if the gate passes; otherwise skipped with a log line. The list is an AND of clauses. Prefix a pack with `-` to require it ABSENT. Comma-join packs in one clause for OR (any present): `"A,B"`. So `["A", "-B", "C,D"]` means `A && !B && (C \|\| D)`. |
 | Win on conflicts | `"$Priority": 100` | Integer, default 0. Higher applies last and wins on conflicting fields. |
+| Declare variables | `"$Vars": { "Damage": 15 }` | Same as a `.vars` file named after this one. Use as `$Damage` in this file's `#` keys, or `$Weapon_Sword_Iron.Damage` anywhere. |
 | Inherit another asset | `"$Import": "Template_Base_Item"` or `[ ... ]` | Pulls in another same-type asset as a base layer beneath your keys. |
 
 # Questions and Answers

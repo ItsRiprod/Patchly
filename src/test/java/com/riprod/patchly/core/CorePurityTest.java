@@ -1,4 +1,4 @@
-package com.riprod.patchly.engine;
+package com.riprod.patchly.core;
 
 import org.junit.jupiter.api.Test;
 
@@ -11,7 +11,7 @@ import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-class EnginePurityTest {
+class CorePurityTest {
 
     @Test
     void purePackagesNeverImportHytale() throws IOException {

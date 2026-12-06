@@ -3,6 +3,7 @@ package com.riprod.patchly.core;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.riprod.patchly.core.vars.ExpressionEvaluator.VarLookup;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -31,6 +32,9 @@ public interface MergeContext {
     void withArrayKey(@Nonnull String baseKey, @Nonnull Runnable body);
 
     boolean isGatedOut(@Nonnull JsonObject patchObject);
+
+    @Nonnull
+    VarLookup vars();
 
     @Nullable
     JsonObject resolveImport(@Nonnull String ref);

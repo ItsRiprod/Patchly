@@ -1,13 +1,9 @@
-package com.riprod.patchly.engine.compile;
+package com.riprod.patchly.core.compile;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.riprod.patchly.core.JsonDeepMerge;
 import com.riprod.patchly.core.MergeTable;
-import com.riprod.patchly.core.compile.BaseResolver;
-import com.riprod.patchly.core.compile.CompileResult;
-import com.riprod.patchly.core.compile.PatchCompiler;
-import com.riprod.patchly.core.compile.PatchSource;
 import com.riprod.patchly.core.directive.PatchContext;
 import com.riprod.patchly.source.SourceKind;
 import com.riprod.patchly.source.kinds.PatchKind;

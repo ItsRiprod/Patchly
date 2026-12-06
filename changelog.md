@@ -1,3 +1,13 @@
+# v3.7.0
+
+- Inline variables. A `.patch` or `.put` may declare `"$Vars": { "Damage": 15 }` at the top level. It is the same as a `.vars` file with that filename: the scope is the filename up to its first dot, so `Weapon_Sword_Iron.patch` declares `$Weapon_Sword_Iron.Damage`. Same-named scopes still merge across packs by load order and `$Priority`, and at equal priority within a pack a `.vars` file wins over inline `$Vars`.
+
+- A bare `$Name` in a `#` expression (and in a `$Requires` inside an array element) now looks in the scope of the asset being built before `Globals`. A patch can use `$Damage` for its own variables, and a `.batch` body reads each target's own scope, so one batch can produce different values per target.
+
+- A file that declares `$Vars` is gated like a `.vars` file: its `$Requires` may use packs and globals only, and when it fails both the variables and the body are skipped. Other top-level `$Requires` can now reference inline scopes. A `.batch` cannot declare `$Vars` and reports a diagnostic.
+
+- Scope names are now the filename up to its first dot for every source, so `Foo.bar.vars` is scope `Foo`. Variable diagnostics name the variable (`$Adamantite.Mana`) instead of a guessed `.vars` filename, and `/patchly explain` finds the gated source for a missing scope whether it was a `.vars` file or an inline `$Vars`.
+
 # v3.6.2
 - Added Update 7 compatibility
 (It worked fine, no breaking changes lol)

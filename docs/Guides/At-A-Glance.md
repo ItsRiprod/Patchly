@@ -194,6 +194,8 @@ Suffix a numeric key with `#` to make its value an expression, and reference a v
 
 Patchly evaluates it and writes `12` to `Amount`. Expressions support `+ - * / ( )` and `round floor ceil abs int min max clamp`. `Globals.vars` is referenced bare (`$Name`, or `$Globals.Name`); every other file is a named scope (`$Filename.Name`). A `.vars` value may also be `true` or `false`, stored as `1` or `0`. A named `.vars` value may reference globals but not another scope, so do cross-scope math in the patch. A bad expression is skipped with a log line, never fatal, and `.vars` files are never emitted as assets. `/patchly vars` prints every resolved value. See [Variables](Variables) for the full walkthrough.
 
+A `.patch` or `.put` can declare variables inline with a top-level `"$Vars"` object. It behaves exactly like a `.vars` file with the same name: `"$Vars": { "Damage": 15 }` in `Weapon_Sword_Iron.patch` is `$Weapon_Sword_Iron.Damage` everywhere. Inside `#` keys a bare `$Damage` looks in the scope of the asset being built first, then in `Globals`, so the file that declares it can use the short name. A `.batch` body reads each target's scope the same way.
+
 # Array Operations
 
 When working with arrays, there are 4 primary things you can do.

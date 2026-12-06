@@ -7,6 +7,7 @@ import com.riprod.patchly.core.directive.ElementDirective;
 import com.riprod.patchly.core.directive.ObjectDirective;
 import com.riprod.patchly.core.directive.PatchContext;
 import com.riprod.patchly.core.directive.RootDirective;
+import com.riprod.patchly.core.vars.ExpressionEvaluator.VarLookup;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -154,6 +155,12 @@ public final class MergeEngine implements MergeContext {
             if (value != null && !rd.keep(value, patchContext)) return true;
         }
         return false;
+    }
+
+    @Nonnull
+    @Override
+    public VarLookup vars() {
+        return patchContext.vars();
     }
 
     @Nullable

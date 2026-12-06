@@ -24,12 +24,7 @@ public record CompileResult(@Nonnull Map<String, JsonObject> outputs,
     }
 
     public record GatedSource(@Nonnull Path source, @Nonnull String target,
-            @Nonnull String directive, @Nonnull String condition, @Nullable Path scope) {
-
-        public GatedSource(@Nonnull Path source, @Nonnull String target,
-                @Nonnull String directive, @Nonnull String condition) {
-            this(source, target, directive, condition, null);
-        }
+            @Nonnull String directive, @Nonnull String condition, @Nullable Path batch, @Nullable String varScope) {
     }
 
     public record UnresolvedImport(@Nonnull String fromTarget, @Nonnull String ref) {

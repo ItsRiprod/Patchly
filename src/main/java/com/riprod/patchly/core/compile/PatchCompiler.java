@@ -9,6 +9,7 @@ import com.riprod.patchly.core.directive.PatchContext;
 import com.riprod.patchly.core.directive.RootDirective;
 import com.riprod.patchly.core.directive.builtins.RequiresDirective;
 import com.riprod.patchly.core.vars.ComputeOperator;
+import com.riprod.patchly.core.vars.ExpressionEvaluator.VarLookup;
 import com.riprod.patchly.core.vars.VarEnv;
 import com.riprod.patchly.core.vars.VarEnvBuilder;
 import com.riprod.patchly.source.BasePolicy;
@@ -50,37 +51,53 @@ public final class PatchCompiler {
         List<PatchSource> scopedVars = new ArrayList<>();
         List<PatchSource> rest = new ArrayList<>(sources.size());
         for (PatchSource s : sources) {
-            if (s.kind().basePolicy() != BasePolicy.ENVIRONMENT) rest.add(s);
-            else if (VarEnvBuilder.isGlobals(s)) globalVars.add(s);
-            else scopedVars.add(s);
+            BasePolicy policy = s.kind().basePolicy();
+            boolean hostsVars = s.patchJson().has(VarEnvBuilder.VARS_KEY);
+            if (policy != BasePolicy.ENVIRONMENT) rest.add(s);
+            if (policy == BasePolicy.SCOPE) {
+                if (hostsVars) {
+                    String where = s.id() + ":" + VarEnvBuilder.VARS_KEY;
+                    expressions.add(new CompileResult.UnresolvedExpression(where, VarEnvBuilder.VARS_KEY,
+                            "a .batch cannot declare variables; use a .vars file", where, null));
+                }
+            } else if (policy == BasePolicy.ENVIRONMENT || hostsVars) {
+                if (VarEnv.scopeOf(s.id().toString()).equals(VarEnv.GLOBAL_SCOPE)) globalVars.add(s);
+                else scopedVars.add(s);
+            }
         }
 
-        Map<String, Double> globals = VarEnvBuilder.buildGlobals(
-                sourcesOf(gateAll(globalVars, roots, ctx, gated, expressions)), expressions);
-        PatchContext ctxGlobals = PatchContext.withVars(ctx, new VarEnv(globals, Map.of()).lookup());
-        VarEnv env = new VarEnv(globals, VarEnvBuilder.buildScopes(globals,
-                sourcesOf(gateAll(scopedVars, roots, ctxGlobals, gated, expressions)), expressions));
-        PatchContext ctxFull = PatchContext.withVars(ctx, env.lookup());
+        List<Ordered> keptGlobals = gateVars(globalVars, roots, ctx, gated, expressions);
+        Map<String, Double> globals = VarEnvBuilder.buildGlobals(sourcesOf(keptGlobals), expressions);
+        VarLookup globalsOnly = new VarEnv(globals, Map.of()).lookup(VarEnv.GLOBAL_SCOPE);
+        List<Ordered> keptScoped = gateVars(scopedVars, roots, PatchContext.withVars(ctx, globalsOnly), gated, expressions);
+        VarEnv env = new VarEnv(globals, VarEnvBuilder.buildScopes(globalsOnly, sourcesOf(keptScoped), expressions));
+        PatchContext ctxFull = PatchContext.withVars(ctx, env.lookup(VarEnv.GLOBAL_SCOPE));
 
-        List<Scope> scopes = resolveScopes(rest, roots, ctxFull, gated, expressions);
+        Map<Path, Ordered> keptHosts = new HashMap<>();
+        for (Ordered o : keptGlobals) keptHosts.put(o.source.id(), o);
+        for (Ordered o : keptScoped) keptHosts.put(o.source.id(), o);
+
+        List<BatchScope> batches = resolveBatches(rest, roots, ctxFull, gated, expressions);
 
         List<Ordered> ordered = new ArrayList<>(rest.size());
         for (PatchSource s : rest) {
             if (s.kind().basePolicy() == BasePolicy.SCOPE) continue;
+            boolean host = s.patchJson().has(VarEnvBuilder.VARS_KEY);
+            if (host && !keptHosts.containsKey(s.id())) continue;
 
-            Scope blocking = blockingScope(scopes, s);
+            BatchScope blocking = blockingBatch(batches, s);
             if (blocking != null) {
                 gated.add(new CompileResult.GatedSource(s.id(), s.targetRelative(),
-                        blocking.directive, blocking.condition, blocking.source.id()));
+                        blocking.directive, blocking.condition, blocking.source.id(), null));
                 continue;
             }
 
-            Ordered kept = gateOne(s, roots, ctxFull, gated, expressions);
+            Ordered kept = host ? keptHosts.get(s.id()) : gateOne(s, roots, ctxFull, null, gated, expressions);
             if (kept != null) ordered.add(kept);
         }
         ordered.sort(ORDER);
 
-        MergeTable effective = table.with(new ComputeOperator(env, expressions));
+        MergeTable effective = table.with(new ComputeOperator(expressions));
 
         Map<String, List<JsonObject>> putsByTarget = new HashMap<>();
         Map<String, JsonObject> seeds = new HashMap<>();
@@ -93,10 +110,10 @@ public final class PatchCompiler {
             seedPath.putIfAbsent(o.source.identity(), o.source.targetRelative());
         }
 
-        List<Ordered> merges = withScopeContributions(ordered, scopes);
+        List<Ordered> merges = withBatchContributions(ordered, batches);
 
         List<CompileResult.UnresolvedImport> unresolved = new ArrayList<>();
-        ImportResolverImpl imports = new ImportResolverImpl(assetIndex, baseResolver, putsByTarget, effective, ctxFull, unresolved);
+        ImportResolverImpl imports = new ImportResolverImpl(assetIndex, baseResolver, putsByTarget, effective, ctx, env, unresolved);
         Set<String> markers = effective.directives().markerKeys();
 
         Map<String, JsonObject> merged = new LinkedHashMap<>();
@@ -108,7 +125,6 @@ public final class PatchCompiler {
         for (Ordered o : merges) {
             PatchSource s = o.source;
             BasePolicy policy = s.kind().basePolicy();
-            if (policy == BasePolicy.ENVIRONMENT) continue;
             String target = s.targetRelative();
             String identity = s.identity();
 
@@ -131,7 +147,8 @@ public final class PatchCompiler {
             }
 
             int before = expressions.size();
-            JsonObject next = JsonDeepMerge.merge(accumulator, s.patchJson(), effective, ctxFull, imports, target);
+            PatchContext targetCtx = PatchContext.withVars(ctx, env.lookup(VarEnv.scopeOf(target)));
+            JsonObject next = JsonDeepMerge.merge(accumulator, s.patchJson(), effective, targetCtx, imports, target);
             String output = writePath.get(identity);
             for (int i = before; i < expressions.size(); i++) {
                 expressions.set(i, expressions.get(i).withTarget(output));
@@ -162,14 +179,14 @@ public final class PatchCompiler {
     }
 
     @Nonnull
-    private static List<Ordered> gateAll(@Nonnull List<PatchSource> sources,
+    private static List<Ordered> gateVars(@Nonnull List<PatchSource> sources,
             @Nonnull List<RootDirective> roots,
             @Nonnull PatchContext ctx,
             @Nonnull List<CompileResult.GatedSource> gated,
             @Nonnull List<CompileResult.UnresolvedExpression> expressions) {
         List<Ordered> kept = new ArrayList<>(sources.size());
         for (PatchSource s : sources) {
-            Ordered o = gateOne(s, roots, ctx, gated, expressions);
+            Ordered o = gateOne(s, roots, ctx, VarEnv.scopeOf(s.id().toString()), gated, expressions);
             if (o != null) kept.add(o);
         }
         kept.sort(ORDER);
@@ -180,11 +197,13 @@ public final class PatchCompiler {
     private static Ordered gateOne(@Nonnull PatchSource s,
             @Nonnull List<RootDirective> roots,
             @Nonnull PatchContext ctx,
+            @Nullable String varScope,
             @Nonnull List<CompileResult.GatedSource> gated,
             @Nonnull List<CompileResult.UnresolvedExpression> expressions) {
         Gate gate = evaluate(s.patchJson(), roots, ctx);
         if (gate.keep) return new Ordered(s, gate.order);
-        gated.add(new CompileResult.GatedSource(s.id(), s.targetRelative(), gate.directive, gate.condition));
+        gated.add(new CompileResult.GatedSource(s.id(), s.targetRelative(), gate.directive, gate.condition,
+                null, varScope));
         diagnoseGate(s, gate, ctx, expressions);
         return null;
     }
@@ -210,7 +229,7 @@ public final class PatchCompiler {
     }
 
     @Nonnull
-    private static List<Scope> resolveScopes(@Nonnull List<PatchSource> sources,
+    private static List<BatchScope> resolveBatches(@Nonnull List<PatchSource> sources,
             @Nonnull List<RootDirective> roots,
             @Nonnull PatchContext ctx,
             @Nonnull List<CompileResult.GatedSource> gated,
@@ -222,24 +241,24 @@ public final class PatchCompiler {
         declared.sort(Comparator.comparingInt((PatchSource s) -> s.id().getNameCount())
                 .thenComparingInt(PatchSource::loadIndex));
 
-        List<Scope> active = new ArrayList<>();
-        List<Scope> blocked = new ArrayList<>();
+        List<BatchScope> active = new ArrayList<>();
+        List<BatchScope> blocked = new ArrayList<>();
         for (PatchSource s : declared) {
-            Scope outer = blockingScope(blocked, s);
+            BatchScope outer = blockingBatch(blocked, s);
             if (outer != null) {
                 gated.add(new CompileResult.GatedSource(s.id(), s.targetRelative(),
-                        outer.directive, outer.condition, outer.source.id()));
-                blocked.add(new Scope(s, outer.directive, outer.condition, 0, true));
+                        outer.directive, outer.condition, outer.source.id(), null));
+                blocked.add(new BatchScope(s, outer.directive, outer.condition, 0, true));
                 continue;
             }
             Gate gate = evaluate(s.patchJson(), roots, ctx);
             if (gate.keep) {
-                active.add(new Scope(s, gate.directive, gate.condition, gate.order, false));
+                active.add(new BatchScope(s, gate.directive, gate.condition, gate.order, false));
             } else {
                 gated.add(new CompileResult.GatedSource(
-                        s.id(), s.targetRelative(), gate.directive, gate.condition));
+                        s.id(), s.targetRelative(), gate.directive, gate.condition, null, null));
                 diagnoseGate(s, gate, ctx, expressions);
-                blocked.add(new Scope(s, gate.directive, gate.condition, gate.order, true));
+                blocked.add(new BatchScope(s, gate.directive, gate.condition, gate.order, true));
             }
         }
         active.addAll(blocked);
@@ -247,27 +266,25 @@ public final class PatchCompiler {
     }
 
     @Nonnull
-    private static List<Ordered> withScopeContributions(@Nonnull List<Ordered> ordered,
-            @Nonnull List<Scope> scopes) {
-        if (scopes.isEmpty()) return ordered;
+    private static List<Ordered> withBatchContributions(@Nonnull List<Ordered> ordered,
+            @Nonnull List<BatchScope> batches) {
+        if (batches.isEmpty()) return ordered;
 
-        Map<String, Set<Scope>> byIdentity = new LinkedHashMap<>();
+        Map<String, Set<BatchScope>> byIdentity = new LinkedHashMap<>();
         Map<String, String> identityTarget = new LinkedHashMap<>();
         for (Ordered o : ordered) {
-            BasePolicy policy = o.source.kind().basePolicy();
-            if (policy == BasePolicy.ENVIRONMENT) continue;
-            Set<Scope> hits = byIdentity.computeIfAbsent(o.source.identity(), k -> new LinkedHashSet<>());
+            Set<BatchScope> hits = byIdentity.computeIfAbsent(o.source.identity(), k -> new LinkedHashSet<>());
             identityTarget.putIfAbsent(o.source.identity(), o.source.targetRelative());
-            for (Scope scope : scopes) {
-                if (!scope.blocking && scope.covers(o.source.id())) hits.add(scope);
+            for (BatchScope batch : batches) {
+                if (!batch.blocking && batch.covers(o.source.id())) hits.add(batch);
             }
         }
 
         List<Ordered> contributions = new ArrayList<>();
-        for (Map.Entry<String, Set<Scope>> entry : byIdentity.entrySet()) {
-            for (Scope scope : entry.getValue()) {
+        for (Map.Entry<String, Set<BatchScope>> entry : byIdentity.entrySet()) {
+            for (BatchScope batch : entry.getValue()) {
                 contributions.add(new Ordered(
-                        scope.contributionTo(identityTarget.get(entry.getKey()), entry.getKey()), scope.priority));
+                        batch.contributionTo(identityTarget.get(entry.getKey()), entry.getKey()), batch.priority));
             }
         }
         if (contributions.isEmpty()) return ordered;
@@ -280,9 +297,9 @@ public final class PatchCompiler {
     }
 
     @Nullable
-    private static Scope blockingScope(@Nonnull List<Scope> scopes, @Nonnull PatchSource source) {
-        for (Scope scope : scopes) {
-            if (scope.blocking && scope.covers(source.id())) return scope;
+    private static BatchScope blockingBatch(@Nonnull List<BatchScope> batches, @Nonnull PatchSource source) {
+        for (BatchScope batch : batches) {
+            if (batch.blocking && batch.covers(source.id())) return batch;
         }
         return null;
     }
@@ -325,7 +342,7 @@ public final class PatchCompiler {
     private record Gate(boolean keep, int order, String directive, String condition) {
     }
 
-    private static final class Scope {
+    private static final class BatchScope {
         private final PatchSource source;
         private final Path root;
         private final String directive;
@@ -333,7 +350,7 @@ public final class PatchCompiler {
         private final int priority;
         private final boolean blocking;
 
-        private Scope(PatchSource source, String directive, String condition, int priority, boolean blocking) {
+        private BatchScope(PatchSource source, String directive, String condition, int priority, boolean blocking) {
             this.source = source;
             this.root = source.id().getParent();
             this.directive = directive;

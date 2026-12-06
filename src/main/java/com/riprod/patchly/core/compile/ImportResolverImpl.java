@@ -5,6 +5,7 @@ import com.riprod.patchly.core.ImportResolver;
 import com.riprod.patchly.core.JsonDeepMerge;
 import com.riprod.patchly.core.MergeTable;
 import com.riprod.patchly.core.directive.PatchContext;
+import com.riprod.patchly.core.vars.VarEnv;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -20,18 +21,21 @@ public final class ImportResolverImpl implements ImportResolver {
     private final Map<String, List<JsonObject>> putsByTarget;
     private final MergeTable table;
     private final PatchContext ctx;
+    private final VarEnv env;
     private final List<CompileResult.UnresolvedImport> unresolved;
     private final Map<String, JsonObject> snapshots = new HashMap<>();
     private final Deque<String> active = new ArrayDeque<>();
 
     public ImportResolverImpl(@Nullable AssetIndex index, @Nonnull BaseResolver baseResolver,
             @Nonnull Map<String, List<JsonObject>> putsByTarget, @Nonnull MergeTable table,
-            @Nonnull PatchContext ctx, @Nonnull List<CompileResult.UnresolvedImport> unresolved) {
+            @Nonnull PatchContext ctx, @Nonnull VarEnv env,
+            @Nonnull List<CompileResult.UnresolvedImport> unresolved) {
         this.index = index;
         this.baseResolver = baseResolver;
         this.putsByTarget = putsByTarget;
         this.table = table;
         this.ctx = ctx;
+        this.env = env;
         this.unresolved = unresolved;
     }
 
@@ -56,8 +60,9 @@ public final class ImportResolverImpl implements ImportResolver {
         try {
             BaseResolver.ResolvedBase base = baseResolver.resolveBase(target);
             acc = base != null ? base.json().deepCopy() : new JsonObject();
+            PatchContext targetCtx = PatchContext.withVars(ctx, env.lookup(VarEnv.scopeOf(target)));
             for (JsonObject put : putsByTarget.getOrDefault(target, List.of())) {
-                acc = JsonDeepMerge.merge(acc, put, table, ctx, this, target);
+                acc = JsonDeepMerge.merge(acc, put, table, targetCtx, this, target);
             }
         } finally {
             active.pop();

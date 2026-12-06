@@ -1,4 +1,4 @@
-package com.riprod.patchly.engine.vars;
+package com.riprod.patchly.core.vars;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -6,15 +6,14 @@ import com.riprod.patchly.core.JsonDeepMerge;
 import com.riprod.patchly.core.MergeTable;
 import com.riprod.patchly.core.compile.CompileResult.UnresolvedExpression;
 import com.riprod.patchly.core.compile.PatchSource;
-import com.riprod.patchly.core.vars.ComputeOperator;
-import com.riprod.patchly.core.vars.VarEnv;
-import com.riprod.patchly.core.vars.VarEnvBuilder;
+import com.riprod.patchly.core.directive.PatchContext;
 import com.riprod.patchly.source.kinds.VarsKind;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -25,15 +24,16 @@ class ComputeVarsMergeTest {
         return JsonParser.parseString(json).getAsJsonObject();
     }
 
-    private static VarEnv env(String globalsJson) {
-        return VarEnvBuilder.build(
+    private static PatchContext env(String globalsJson) {
+        var globals = VarEnvBuilder.buildGlobals(
                 List.of(new PatchSource(Path.of("Globals.vars"), 0, "Globals.vars", new VarsKind(), parse(globalsJson))),
                 new ArrayList<>());
+        return PatchContext.withVars(PatchContext.ALWAYS, new VarEnv(globals, Map.of()).lookup(VarEnv.GLOBAL_SCOPE));
     }
 
-    private static JsonObject merge(VarEnv env, List<UnresolvedExpression> errors, String base, String patch) {
-        MergeTable table = JsonDeepMerge.activeTable().with(new ComputeOperator(env, errors));
-        return JsonDeepMerge.merge(parse(base), parse(patch), table);
+    private static JsonObject merge(PatchContext ctx, List<UnresolvedExpression> errors, String base, String patch) {
+        MergeTable table = JsonDeepMerge.activeTable().with(new ComputeOperator(errors));
+        return JsonDeepMerge.merge(parse(base), parse(patch), table, ctx);
     }
 
     @Test
@@ -73,9 +73,10 @@ class ComputeVarsMergeTest {
     @Test
     void higherPriorityLiteralWinsAtMergeTime() {
         List<UnresolvedExpression> errors = new ArrayList<>();
-        MergeTable table = JsonDeepMerge.activeTable().with(new ComputeOperator(env("{ \"Mana\": 5 }"), errors));
-        JsonObject step1 = JsonDeepMerge.merge(parse("{}"), parse("{ \"Amount#\": \"$Mana\" }"), table);
-        JsonObject step2 = JsonDeepMerge.merge(step1, parse("{ \"Amount\": 99 }"), table);
+        MergeTable table = JsonDeepMerge.activeTable().with(new ComputeOperator(errors));
+        PatchContext ctx = env("{ \"Mana\": 5 }");
+        JsonObject step1 = JsonDeepMerge.merge(parse("{}"), parse("{ \"Amount#\": \"$Mana\" }"), table, ctx);
+        JsonObject step2 = JsonDeepMerge.merge(step1, parse("{ \"Amount\": 99 }"), table, ctx);
         assertEquals(99, step2.get("Amount").getAsInt());
     }
 

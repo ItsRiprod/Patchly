@@ -256,10 +256,8 @@ public final class PatchlyCommand extends CommandBase {
 
         private static CompileResult.GatedSource gatedVars(@Nonnull CompileResult result, String scope) {
             if (scope == null) return null;
-            String file = scope + ".vars";
             for (CompileResult.GatedSource gs : result.gatedSources()) {
-                Path name = gs.source().getFileName();
-                if (name != null && name.toString().equals(file)) return gs;
+                if (scope.equals(gs.varScope())) return gs;
             }
             return null;
         }

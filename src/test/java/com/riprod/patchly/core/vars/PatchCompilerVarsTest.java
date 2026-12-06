@@ -1,4 +1,4 @@
-package com.riprod.patchly.engine.vars;
+package com.riprod.patchly.core.vars;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -204,5 +204,110 @@ class PatchCompilerVarsTest {
         CompileResult out = compile(ONLY_A, src("X.patch", 1, "X.json", PATCH, "{ \"K\": 1 }"));
         assertTrue(out.vars().containsKey("Globals"));
         assertTrue(out.vars().get("Globals").isEmpty());
+    }
+
+    @Test
+    void inlineVarsResolveBareInTheirOwnTargetAndAreStripped() {
+        CompileResult out = compile(ONLY_A,
+                src("Globals.vars", 0, "Globals.vars", VARS, "{ \"Damage\": 1, \"Mult\": 3 }"),
+                src("Weapon.patch", 1, "Weapon.json", PATCH,
+                        "{ \"$Vars\": { \"Damage\": 15 }, \"Light#\": \"$Damage\", \"Heavy#\": \"$Damage * $Mult\" }"),
+                src("Other.patch", 1, "Other.json", PATCH,
+                        "{ \"Bare#\": \"$Damage\", \"Qualified#\": \"$Weapon.Damage + 2\" }"));
+        assertTrue(out.unresolvedExpressions().isEmpty());
+        JsonObject weapon = out.outputs().get("Weapon.json");
+        assertEquals(15, weapon.get("Light").getAsInt());
+        assertEquals(45, weapon.get("Heavy").getAsInt());
+        assertFalse(weapon.has("$Vars"));
+        JsonObject other = out.outputs().get("Other.json");
+        assertEquals(1, other.get("Bare").getAsInt());
+        assertEquals(17, other.get("Qualified").getAsInt());
+        assertEquals(15.0, out.vars().get("Weapon").get("Damage"));
+    }
+
+    @Test
+    void laterPackOverridesInlineVarAndHostFollows() {
+        CompileResult out = compile(ONLY_A,
+                src("A/Weapon.patch", 1, "Weapon.json", PATCH, "{ \"$Vars\": { \"Damage\": 15 }, \"Light#\": \"$Damage\" }"),
+                src("B/Weapon.patch", 2, "Weapon.json", PATCH, "{ \"$Vars\": { \"Damage\": 20 } }"));
+        assertEquals(20, out.outputs().get("Weapon.json").get("Light").getAsInt());
+    }
+
+    @Test
+    void varsFileBeatsInlineVarsAtEqualPriority() {
+        CompileResult out = compile(ONLY_A,
+                src("Weapon.vars", 1, "Weapon.vars", VARS, "{ \"Damage\": 99 }"),
+                src("Weapon.patch", 1, "Weapon.json", PATCH, "{ \"$Vars\": { \"Damage\": 15 }, \"Light#\": \"$Damage\" }"));
+        assertEquals(99, out.outputs().get("Weapon.json").get("Light").getAsInt());
+    }
+
+    @Test
+    void batchBodyReadsEachTargetsVars() {
+        SourceKind batch = new BatchKind();
+        CompileResult out = compile(ONLY_A,
+                src("Dir/_.batch", 1, "", batch, "{ \"Scaled#\": \"$Damage * 10\" }"),
+                src("Dir/A.patch", 1, "A.json", PATCH, "{ \"$Vars\": { \"Damage\": 1 } }"),
+                src("Dir/B.patch", 1, "B.json", PATCH, "{ \"$Vars\": { \"Damage\": 2 } }"));
+        assertTrue(out.unresolvedExpressions().isEmpty());
+        assertEquals(10, out.outputs().get("A.json").get("Scaled").getAsInt());
+        assertEquals(20, out.outputs().get("B.json").get("Scaled").getAsInt());
+    }
+
+    @Test
+    void hostGatedByOwnRequiresDropsVarsAndBody() {
+        CompileResult out = compile(ONLY_A,
+                src("Globals.vars", 0, "Globals.vars", VARS, "{ \"Off\": false }"),
+                src("Weapon.patch", 1, "Weapon.json", PATCH, "{ \"$Requires\": \"$Off\", \"$Vars\": { \"Damage\": 15 }, \"K\": 1 }"),
+                src("Other.patch", 1, "Other.json", PATCH, "{ \"Amount#\": \"$Weapon.Damage\" }"));
+        assertFalse(out.outputs().containsKey("Weapon.json"));
+        assertFalse(out.vars().containsKey("Weapon"));
+        assertEquals(1, out.gatedSources().size());
+        assertEquals("Weapon", out.gatedSources().get(0).varScope());
+        assertEquals("Weapon", out.unresolvedExpressions().get(0).missingScope());
+    }
+
+    @Test
+    void hostRequiresSeesGlobalsOnly() {
+        CompileResult out = compile(ONLY_A,
+                src("Armor.vars", 0, "Armor.vars", VARS, "{ \"Enabled\": true }"),
+                src("Weapon.patch", 1, "Weapon.json", PATCH,
+                        "{ \"$Requires\": \"$Armor.Enabled\", \"$Vars\": { \"Damage\": 15 }, \"K\": 1 }"));
+        assertFalse(out.outputs().containsKey("Weapon.json"));
+        assertTrue(gated(out, "Weapon.patch"));
+        assertEquals("Armor", out.unresolvedExpressions().get(0).missingScope());
+    }
+
+    @Test
+    void batchGatedHostKeepsItsVars() {
+        SourceKind batch = new BatchKind();
+        CompileResult out = compile(ONLY_A,
+                src("Globals.vars", 0, "Globals.vars", VARS, "{ \"Off\": false }"),
+                src("Dir/_.batch", 1, "", batch, "{ \"$Requires\": \"$Off\" }"),
+                src("Dir/Weapon.patch", 1, "Weapon.json", PATCH, "{ \"$Vars\": { \"Damage\": 15 }, \"K\": 1 }"),
+                src("Other.patch", 1, "Other.json", PATCH, "{ \"Amount#\": \"$Weapon.Damage\" }"));
+        assertFalse(out.outputs().containsKey("Weapon.json"));
+        assertTrue(gated(out, "Dir/Weapon.patch"));
+        assertEquals(15, out.outputs().get("Other.json").get("Amount").getAsInt());
+    }
+
+    @Test
+    void topLevelRequiresSeesInlineScopes() {
+        CompileResult out = compile(ONLY_A,
+                src("Weapon.patch", 1, "Weapon.json", PATCH, "{ \"$Vars\": { \"Enabled\": true } }"),
+                src("On.patch", 1, "On.json", PATCH, "{ \"$Requires\": \"$Weapon.Enabled\", \"K\": 1 }"));
+        assertTrue(out.outputs().containsKey("On.json"));
+        assertTrue(out.unresolvedExpressions().isEmpty());
+    }
+
+    @Test
+    void batchCannotDeclareVars() {
+        SourceKind batch = new BatchKind();
+        CompileResult out = compile(ONLY_A,
+                src("Dir/_.batch", 1, "", batch, "{ \"$Vars\": { \"Damage\": 1 }, \"K\": 1 }"),
+                src("Dir/X.patch", 1, "X.json", PATCH, "{ \"Amount#\": \"$_.Damage\" }"));
+        assertFalse(out.vars().containsKey("_"));
+        assertEquals(1, out.outputs().get("X.json").get("K").getAsInt());
+        assertFalse(out.outputs().get("X.json").has("$Vars"));
+        assertTrue(out.unresolvedExpressions().stream().anyMatch(ue -> ue.where().equals("Dir/_.batch:$Vars")));
     }
 }

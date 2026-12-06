@@ -7,7 +7,6 @@ import com.google.gson.JsonPrimitive;
 import com.riprod.patchly.core.MergeContext;
 import com.riprod.patchly.core.MergeOperator;
 import com.riprod.patchly.core.compile.CompileResult.UnresolvedExpression;
-import com.riprod.patchly.core.vars.ExpressionEvaluator.VarLookup;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -17,11 +16,9 @@ public final class ComputeOperator implements MergeOperator {
     public static final String SUFFIX = "#";
     private static final double MAX_SAFE_INTEGER = 9007199254740992.0;
 
-    private final VarLookup lookup;
     private final List<UnresolvedExpression> errors;
 
-    public ComputeOperator(@Nonnull VarEnv env, @Nonnull List<UnresolvedExpression> errors) {
-        this.lookup = env.lookup();
+    public ComputeOperator(@Nonnull List<UnresolvedExpression> errors) {
         this.errors = errors;
     }
 
@@ -46,7 +43,7 @@ public final class ComputeOperator implements MergeOperator {
         if (patchValue.isJsonPrimitive() && patchValue.getAsJsonPrimitive().isString()) {
             String expression = patchValue.getAsString();
             try {
-                target.add(baseKey, numberPrimitive(ExpressionEvaluator.eval(expression, lookup)));
+                target.add(baseKey, numberPrimitive(ExpressionEvaluator.eval(expression, ctx.vars())));
             } catch (ExpressionException e) {
                 record(ctx, baseKey, expression, e.getMessage(), e.missingScope());
                 target.add(baseKey + SUFFIX, patchValue.deepCopy());

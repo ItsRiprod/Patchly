@@ -18,8 +18,19 @@ public final class VarEnv {
     }
 
     @Nonnull
-    public VarLookup lookup() {
-        return this::resolve;
+    public static String scopeOf(@Nonnull String path) {
+        int slash = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+        int dot = path.indexOf('.', slash + 1);
+        return dot < 0 ? path.substring(slash + 1) : path.substring(slash + 1, dot);
+    }
+
+    @Nonnull
+    public VarLookup lookup(@Nonnull String ownScope) {
+        Map<String, Double> own = scopes.getOrDefault(ownScope, Map.of());
+        return ref -> {
+            Double local = own.get(ref);
+            return local != null ? local : resolve(ref);
+        };
     }
 
     @Nonnull

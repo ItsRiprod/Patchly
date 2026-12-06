@@ -1,8 +1,6 @@
-package com.riprod.patchly.engine.vars;
+package com.riprod.patchly.core.vars;
 
-import com.riprod.patchly.core.vars.ExpressionEvaluator;
 import com.riprod.patchly.core.vars.ExpressionEvaluator.VarLookup;
-import com.riprod.patchly.core.vars.ExpressionException;
 import org.junit.jupiter.api.Test;
 
 import java.util.Map;

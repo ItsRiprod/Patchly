@@ -127,7 +127,7 @@ Any entry without a colon is an expression over your `.vars` variables instead o
 
 Flags mix freely with pack ids under the same AND/OR/NOT rules. A global is referenced bare (`$Name`) or qualified by its file (`$Globals.Name`); both are the same variable. A leading `-` is boolean NOT, so `-$Flag` passes when the flag is `0` or below (including `-$Zero`, since `0` is not greater than `0`). An expression that references an unknown variable evaluates false and gates the source; `/patchly explain <target>` shows the reason.
 
-What may gate what: `Globals.vars` may only be gated by packs, a named `.vars` may be gated by packs and globals, and `.patch`/`.put`/`.batch` may use every scope.
+What may gate what: `Globals.vars` may only be gated by packs, a named `.vars` (or a `.patch`/`.put` that declares `$Vars`) may be gated by packs and globals, and every other `.patch`/`.put`/`.batch` may use every scope.
 
 ### `$Priority` - pick a winner on conflicts
 
@@ -148,7 +148,7 @@ Two mods patching the same field both apply, but the higher `$Priority` writes l
 
 ### Reserved keys
 
-Anything top-level prefixed with `$` is metadata - stripped before merge, never reaches the synthesized asset. `$Requires` and `$Priority` are the two with semantics today; `$Comment` (or any other `$Foo`) is free for your own notes.
+Anything top-level prefixed with `$` is metadata - stripped before merge, never reaches the synthesized asset. `$Requires`, `$Priority`, `$Import` and `$Vars` have semantics (`$Match` works inside array elements); `$Comment` (or any other `$Foo`) is free for your own notes.
 
 ## Using it
 

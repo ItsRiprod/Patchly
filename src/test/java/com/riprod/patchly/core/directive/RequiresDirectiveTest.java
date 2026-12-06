@@ -1,8 +1,7 @@
-package com.riprod.patchly.engine.directive;
+package com.riprod.patchly.core.directive;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
-import com.riprod.patchly.core.directive.PatchContext;
 import com.riprod.patchly.core.directive.builtins.RequiresDirective;
 import com.riprod.patchly.core.vars.VarEnv;
 import org.junit.jupiter.api.Test;
@@ -37,7 +36,7 @@ class RequiresDirectiveTest {
 
     private static final Map<String, Double> GLOBALS = Map.of("On", 1.0, "Off", 0.0, "Neg", -15.0, "Zero", 0.0);
     private static final PatchContext CTX = PatchContext.withVars(PACKS,
-            new VarEnv(GLOBALS, Map.of("Scope", Map.of("X", 3.0))).lookup());
+            new VarEnv(GLOBALS, Map.of("Scope", Map.of("X", 3.0))).lookup(VarEnv.GLOBAL_SCOPE));
 
     private static boolean keep(String json) {
         JsonElement value = JsonParser.parseString(json);

@@ -1,15 +1,10 @@
-package com.riprod.patchly.engine.compile;
+package com.riprod.patchly.core.compile;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.riprod.patchly.core.JsonDeepMerge;
 import com.riprod.patchly.core.MergeTable;
-import com.riprod.patchly.core.compile.AssetIndex;
-import com.riprod.patchly.core.compile.BaseResolver;
-import com.riprod.patchly.core.compile.CompileResult;
-import com.riprod.patchly.core.compile.PatchCompiler;
-import com.riprod.patchly.core.compile.PatchSource;
 import com.riprod.patchly.core.directive.PatchContext;
 import com.riprod.patchly.source.SourceKind;
 import com.riprod.patchly.source.kinds.PatchKind;
@@ -304,5 +299,19 @@ class ImportTest {
                 .getAsJsonArray("Skills").get(0).getAsJsonObject();
         assertEquals("Strike", added.get("Id").getAsString());
         assertFalse(added.has("$Comment"));
+    }
+
+    @Test
+    void importedPutResolvesBareNamesInItsOwnScope() {
+        CompileResult out = compile(
+                List.of(source("Template.put", 0, "Template.json", PUT,
+                                "{ \"$Vars\": { \"Power\": 4 }, \"Power#\": \"$Power * 2\" }"),
+                        source("a.patch", 0, "Some_Item.json", PATCH, "{ \"$Import\": \"Template\" }")),
+                bases(Map.of("Some_Item.json", "{ \"Name\": \"Item\" }")),
+                index(Map.of("Template", "Template.json")));
+        assertTrue(out.unresolvedExpressions().isEmpty());
+        JsonObject item = out.outputs().get("Some_Item.json");
+        assertEquals(8, item.get("Power").getAsInt());
+        assertEquals("Item", item.get("Name").getAsString());
     }
 }
