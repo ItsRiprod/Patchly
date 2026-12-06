@@ -14,10 +14,17 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 final class AssetTypeIndex implements AssetIndex {
     private final List<PatchSource> sources;
+    private final Set<String> dependencies = ConcurrentHashMap.newKeySet();
+    private final Map<AssetMap<?, ?>, Map<String, Map<?, Path>>> pathMaps = new ConcurrentHashMap<>();
 
     AssetTypeIndex(@Nonnull List<PatchSource> sources) {
         this.sources = sources;
@@ -29,6 +36,7 @@ final class AssetTypeIndex implements AssetIndex {
         if (ref.contains("/")) return PathUtil.recoverTargetExtension(ref);
         AssetStore<?, ?, ?> store = storeFor(fromTarget);
         if (store == null) return null;
+        dependencies.add(dependencyKey(store.getPath() + "|" + ref + store.getExtension()));
         String existing = existingTarget(store, ref);
         return existing != null ? existing : pendingPutTarget(store, ref);
     }
@@ -41,8 +49,19 @@ final class AssetTypeIndex implements AssetIndex {
         return store.getPath() + "|" + idOf(target, ext) + ext;
     }
 
+    @Nonnull
+    Set<String> dependencies() {
+        return Set.copyOf(dependencies);
+    }
+
+    @Nonnull
+    static String dependencyKey(@Nonnull String identity) {
+        return identity.toLowerCase(Locale.ROOT);
+    }
+
     @Nullable
     Path upstreamBasePath(@Nonnull String target) {
+        dependencies.add(dependencyKey(identityOf(target)));
         AssetStore<?, ?, ?> store = storeFor(target);
         Path identity = store == null ? null : upstreamPath(store, idOf(target, store.getExtension()));
         return identity != null ? identity : mirrorBasePath(target);
@@ -70,20 +89,53 @@ final class AssetTypeIndex implements AssetIndex {
 
     @Nullable
     @SuppressWarnings({"rawtypes", "unchecked"})
-    private static Path upstreamPath(@Nonnull AssetStore store, @Nonnull String id) {
-        Object key = store.decodeStringKey(id);
+    private Path upstreamPath(@Nonnull AssetStore store, @Nonnull String id) {
+        var key = store.decodeStringKey(id);
         if (key == null) return null;
         AssetMap map = store.getAssetMap();
-        String top = map.getAssetPack(key);
+        var top = map.getAssetPack(key);
         if (top == null) return null;
-        if (!PatchManager.isSyntheticOverridePack(top)) return map.getPath(key);
+        if (!PatchManager.isSyntheticOverridePack(top)) {
+            var path = map.getPath(key);
+            if (path != null && Files.isRegularFile(path)) return path;
+        }
+        var asset = map.getAsset(key);
+        var canonical = asset == null ? key : asset.getId();
         Path best = null;
-        for (AssetPack p : AssetModule.get().getAssetPacks()) {
-            if (PatchManager.isSyntheticOverridePack(p.getName())) continue;
-            Object path = map.getPathMap(p.getName()).get(key);
-            if (path != null) best = (Path) path;
+        for (var pack : candidatePacks(map, canonical)) {
+            var path = pathMap(map, pack).get(canonical);
+            if (path != null && Files.isRegularFile(path)) best = path;
         }
         return best;
+    }
+
+    @Nonnull
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private static List<String> candidatePacks(@Nonnull AssetMap map, @Nonnull Object key) {
+        var candidates = new ArrayList<String>();
+        var lock = AssetRegistry.ASSET_LOCK.readLock();
+        var locked = lock.tryLock();
+        try {
+            for (var pack : AssetModule.get().getAssetPacks()) {
+                var name = pack.getName();
+                if (PatchManager.isSyntheticOverridePack(name)) continue;
+                if (locked) {
+                    Set keys = map.getKeysForPack(name);
+                    if (keys == null || !keys.contains(key)) continue;
+                }
+                candidates.add(name);
+            }
+        } finally {
+            if (locked) lock.unlock();
+        }
+        return candidates;
+    }
+
+    @Nonnull
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private Map<?, Path> pathMap(@Nonnull AssetMap map, @Nonnull String pack) {
+        return pathMaps.computeIfAbsent(map, m -> new ConcurrentHashMap<>())
+                .computeIfAbsent(pack, map::getPathMap);
     }
 
     @Nullable

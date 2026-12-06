@@ -6,6 +6,7 @@ import com.hypixel.hytale.server.core.asset.monitor.EventKind;
 
 import javax.annotation.Nonnull;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Map;
 
 public final class PatchMonitorHandler implements AssetMonitorHandler {
@@ -26,18 +27,20 @@ public final class PatchMonitorHandler implements AssetMonitorHandler {
 
     @Override
     public boolean test(Path path, EventKind eventKind) {
-        return listener.isSourceFile(path) || listener.isBaseFile(path);
+        return listener.isSourceFile(path) || listener.isDependency(pack, path);
     }
 
     @Override
     public void accept(Map<Path, EventKind> events) {
-        for (Map.Entry<Path, EventKind> e : events.entrySet()) {
-            Path path = e.getKey();
+        var sourceFiles = new ArrayList<Path>();
+        var baseChanged = false;
+        for (var path : events.keySet()) {
             if (listener.isSourceFile(path)) {
-                listener.onPatchEvent(pack, path);
-            } else if (listener.isBaseFile(path)) {
-                listener.onBaseEvent(pack, path);
+                sourceFiles.add(path);
+            } else {
+                baseChanged = true;
             }
         }
+        listener.onChanges(pack, sourceFiles, baseChanged);
     }
 }

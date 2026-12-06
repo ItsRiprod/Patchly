@@ -78,7 +78,8 @@ public final class PatchManager implements PatchChangeListener {
     private volatile boolean monitorInstalled = false;
     private volatile CompileResult lastResult;
     private Set<String> reportedDiagnostics = Set.of();
-    private AssetTypeIndex assetLocator;
+    private volatile AssetTypeIndex assetLocator;
+    private volatile Set<String> dependencies = Set.of();
 
     private static final int LOOP_BREAKER_THRESHOLD = 10;
     private final Map<String, Integer> consecutiveWrites = new HashMap<>();
@@ -235,9 +236,11 @@ public final class PatchManager implements PatchChangeListener {
     private CompileResult compose() {
         SourceKindTable kinds = SourceKindRegistry.table();
         List<PatchSource> sources = discoverSources(kinds);
-        this.assetLocator = new AssetTypeIndex(sources);
+        var locator = new AssetTypeIndex(sources);
+        this.assetLocator = locator;
         CompileResult result = new PatchCompiler().compile(
-                sources, this::resolveBaseJson, buildPatchContext(), JsonDeepMerge.activeTable(), assetLocator);
+                sources, this::resolveBaseJson, buildPatchContext(), JsonDeepMerge.activeTable(), locator);
+        dependencies = locator.dependencies();
 
         Set<String> diagnostics = new LinkedHashSet<>();
         for (CompileResult.MissingBase mb : result.missingBases()) {
@@ -409,27 +412,31 @@ public final class PatchManager implements PatchChangeListener {
     }
 
     @Override
-    public boolean isBaseFile(@Nonnull Path path) {
-        return PathUtil.isJsonFile(path);
+    public boolean isDependency(@Nonnull AssetPack pack, @Nonnull Path path) {
+        var identity = AssetTypeIndex.identityOf(PathUtil.normalizeRelative(pack.getRoot(), path));
+        return dependencies.contains(AssetTypeIndex.dependencyKey(identity));
     }
 
     @Override
-    public void onPatchEvent(@Nonnull AssetPack pack, @Nonnull Path patchFile) {
+    public synchronized void onChanges(@Nonnull AssetPack pack, @Nonnull List<Path> sourceFiles, boolean baseChanged) {
         if (!election.isActive()) return;
         if (!watchEnabled.get()) return;
-        if (!isSourceFile(patchFile)) return;
+        if (sourceFiles.isEmpty()) {
+            if (baseChanged) rebuildAndApply("baseEdit:" + pack.getName());
+            return;
+        }
         packSourceCache.remove(pack.getName());
         consecutiveWrites.clear();
         trippedTargets.clear();
-        if (Files.exists(patchFile)) {
-            rebuildAndApply("patchEdit:" + pack.getName() + ":" + patchFile.getFileName());
-        } else {
-            String target = patchToTarget.get(patchFile);
-            Set<String> produced =
-                    rebuildAndApply("patchDelete:" + pack.getName() + ":" + patchFile.getFileName());
-            if (target != null && !produced.contains(target)) {
-                restoreOrDrop(target);
-            }
+        var deletedTargets = new ArrayList<String>();
+        for (var file : sourceFiles) {
+            if (Files.exists(file)) continue;
+            var target = patchToTarget.get(file);
+            if (target != null) deletedTargets.add(target);
+        }
+        var produced = rebuildAndApply("patchEdit:" + pack.getName() + ":" + sourceFiles.size() + " file(s)");
+        for (var target : deletedTargets) {
+            if (!produced.contains(target)) restoreOrDrop(target);
         }
     }
 
@@ -440,13 +447,6 @@ public final class PatchManager implements PatchChangeListener {
             return;
         }
         store.writeIfChanged(target, base.json());
-    }
-
-    @Override
-    public void onBaseEvent(@Nonnull AssetPack pack, @Nonnull Path changedJson) {
-        if (!election.isActive()) return;
-        if (!watchEnabled.get()) return;
-        rebuildAndApply("baseEdit:" + pack.getName() + ":" + changedJson.getFileName());
     }
 
     private static boolean isReactiveReason(@Nonnull String reason) {

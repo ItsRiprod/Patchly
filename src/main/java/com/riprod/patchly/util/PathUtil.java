@@ -9,16 +9,6 @@ public final class PathUtil {
 
     private PathUtil() {}
 
-    public static boolean hasExtension(@Nonnull Path path, @Nonnull String extension) {
-        Path fileName = path.getFileName();
-        if (fileName == null) return false;
-        return fileName.toString().endsWith(extension);
-    }
-
-    public static boolean isJsonFile(@Nonnull Path path) {
-        return hasExtension(path, JSON_EXTENSION);
-    }
-
     @Nonnull
     public static String normalizeRelative(@Nonnull Path packRoot, @Nonnull Path file) {
         return packRoot.relativize(file).toString().replace('\\', '/');
