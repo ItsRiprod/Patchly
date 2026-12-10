@@ -1,3 +1,7 @@
+# [v3.7.2]
+- Fixed nested glob patterns
+- Updated to Hytale Update 8
+
 # [v3.7.1]
 - Rotates keys so they are valid, and hytalepublisher fails CI if you re-publish an asset. Is literally the exact same as 7.0 lol
 
