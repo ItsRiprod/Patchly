@@ -11,8 +11,12 @@ import com.riprod.patchly.source.kinds.PatchKind;
 import com.riprod.patchly.source.kinds.PutKind;
 import com.riprod.patchly.source.kinds.VarsKind;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import javax.annotation.Nonnull;
+import java.io.IOException;
+import java.nio.file.FileSystem;
+import java.nio.file.FileSystems;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -66,6 +70,15 @@ class BatchCompilerTest {
 
     private static PatchSource batch(String id, String json) {
         return source(id, 0, "", BATCH, json);
+    }
+
+    private static FileSystem jar(Path dir, String name) throws IOException {
+        return FileSystems.newFileSystem(dir.resolve(name), Map.of("create", "true"));
+    }
+
+    private static PatchSource jarSource(FileSystem jar, String id, int loadIndex, String target, SourceKind kind,
+            String json) {
+        return new PatchSource(jar.getPath("/" + id), loadIndex, target, kind, parse(json));
     }
 
     private static CompileResult compile(List<PatchSource> sources, BaseResolver bases, PatchContext ctx) {
@@ -255,5 +268,34 @@ class BatchCompilerTest {
 
         assertEquals(3, out.outputs().get("Head.json").get("Tier").getAsInt());
         assertEquals(1, out.outputs().size());
+    }
+
+    @Test
+    void bodyStaysInsideItsOwnJar(@TempDir Path dir) throws IOException {
+        try (var owner = jar(dir, "owner.jar"); var other = jar(dir, "other.jar")) {
+            var out = compile(List.of(
+                    jarSource(owner, DIR + "_.batch", 0, "", BATCH, "{ \"Quality\": \"Rare\" }"),
+                    jarSource(owner, DIR + "Head.patch", 0, "Head.json", PATCH, "{ \"Tier\": 3 }"),
+                    jarSource(other, NESTED + "Chest.patch", 1, "Chest.json", PATCH, "{ \"Tier\": 4 }")),
+                    bases(Map.of("Head.json", "{}", "Chest.json", "{}")), ALL_PRESENT);
+
+            assertEquals("Rare", out.outputs().get("Head.json").get("Quality").getAsString());
+            assertEquals(parse("{ \"Tier\": 4 }"), out.outputs().get("Chest.json"));
+        }
+    }
+
+    @Test
+    void unsatisfiedBatchGatesOnlyItsOwnJar(@TempDir Path dir) throws IOException {
+        try (var owner = jar(dir, "owner.jar"); var other = jar(dir, "other.jar")) {
+            var out = compile(List.of(
+                    jarSource(owner, DIR + "_.batch", 0, "", BATCH, "{ \"$Requires\": \"Some:Mod\" }"),
+                    jarSource(owner, DIR + "Head.patch", 0, "Head.json", PATCH, "{ \"Tier\": 3 }"),
+                    jarSource(other, NESTED + "_.batch", 1, "", BATCH, "{ \"Quality\": \"Rare\" }"),
+                    jarSource(other, NESTED + "Chest.patch", 1, "Chest.json", PATCH, "{ \"Tier\": 4 }")),
+                    bases(Map.of("Head.json", "{}", "Chest.json", "{}")), NONE_PRESENT);
+
+            assertFalse(out.outputs().containsKey("Head.json"));
+            assertEquals(parse("{ \"Quality\": \"Rare\", \"Tier\": 4 }"), out.outputs().get("Chest.json"));
+        }
     }
 }

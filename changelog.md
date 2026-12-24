@@ -1,3 +1,8 @@
+# [v3.7.3]
+- Fixed `.batch` files leaking into other mods. When mods were loaded as jars, a `.batch` applied its body, and its `$Requires`, to every other mod's `.patch` and `.put` files in the same folder. A `.batch` now only reaches files in its own mod.
+
+- Fixed `$Import` and `.patch` files not updating when the asset they depend on is created while the server is running
+
 # [v3.7.2]
 - Fixed nested glob patterns
 - Updated to Hytale Update 8

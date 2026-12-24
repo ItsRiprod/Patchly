@@ -277,7 +277,7 @@ public final class PatchCompiler {
             Set<BatchScope> hits = byIdentity.computeIfAbsent(o.source.identity(), k -> new LinkedHashSet<>());
             identityTarget.putIfAbsent(o.source.identity(), o.source.targetRelative());
             for (BatchScope batch : batches) {
-                if (!batch.blocking && batch.covers(o.source.id())) hits.add(batch);
+                if (!batch.blocking && batch.covers(o.source)) hits.add(batch);
             }
         }
 
@@ -300,7 +300,7 @@ public final class PatchCompiler {
     @Nullable
     private static BatchScope blockingBatch(@Nonnull List<BatchScope> batches, @Nonnull PatchSource source) {
         for (BatchScope batch : batches) {
-            if (batch.blocking && batch.covers(source.id())) return batch;
+            if (batch.blocking && batch.covers(source)) return batch;
         }
         return null;
     }
@@ -360,8 +360,9 @@ public final class PatchCompiler {
             this.blocking = blocking;
         }
 
-        private boolean covers(@Nonnull Path candidate) {
-            return root == null || candidate.startsWith(root);
+        private boolean covers(@Nonnull PatchSource candidate) {
+            return candidate.loadIndex() == source.loadIndex()
+                    && (root == null || candidate.id().startsWith(root));
         }
 
         @Nonnull

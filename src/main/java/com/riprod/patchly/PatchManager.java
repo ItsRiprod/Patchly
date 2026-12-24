@@ -6,6 +6,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.Strictness;
 import com.google.gson.stream.JsonReader;
 import com.hypixel.hytale.assetstore.AssetPack;
+import com.hypixel.hytale.assetstore.event.LoadedAssetsEvent;
 import com.hypixel.hytale.common.plugin.PluginIdentifier;
 import com.hypixel.hytale.common.semver.Semver;
 import com.hypixel.hytale.common.semver.SemverRange;
@@ -59,6 +60,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.logging.Level;
 
@@ -82,6 +85,10 @@ public final class PatchManager implements PatchChangeListener {
     private Set<String> reportedDiagnostics = Set.of();
     private volatile AssetTypeIndex assetLocator;
     private volatile Set<String> dependencies = Set.of();
+    private volatile Set<String> misses = Set.of();
+    private volatile boolean composing = false;
+    private final Set<String> indexedDuringCompose = ConcurrentHashMap.newKeySet();
+    private final AtomicBoolean indexedRebuildQueued = new AtomicBoolean(false);
 
     private static final int LOOP_BREAKER_THRESHOLD = 10;
     private final Map<String, Integer> consecutiveWrites = new HashMap<>();
@@ -121,6 +128,7 @@ public final class PatchManager implements PatchChangeListener {
             packSourceCache.remove(name);
             rebuildAndApply("packUnregister:" + name);
         });
+        plugin.getEventRegistry().registerGlobal(LoadedAssetsEvent.class, this::onAssetsLoaded);
         plugin.getEventRegistry().register(ShutdownEvent.class, e -> shutdown());
     }
 
@@ -237,12 +245,21 @@ public final class PatchManager implements PatchChangeListener {
     @Nonnull
     private CompileResult compose() {
         SourceKindTable kinds = SourceKindRegistry.table();
-        List<PatchSource> sources = discoverSources(kinds);
-        var locator = new AssetTypeIndex(sources);
-        this.assetLocator = locator;
-        CompileResult result = new PatchCompiler().compile(
-                sources, this::resolveBaseJson, buildPatchContext(), JsonDeepMerge.activeTable(), locator);
-        dependencies = locator.dependencies();
+        composing = true;
+        indexedDuringCompose.clear();
+        CompileResult result;
+        try {
+            var sources = discoverSources(kinds);
+            var locator = new AssetTypeIndex(sources);
+            this.assetLocator = locator;
+            result = new PatchCompiler().compile(
+                    sources, this::resolveBaseJson, buildPatchContext(), JsonDeepMerge.activeTable(), locator);
+            dependencies = locator.dependencies();
+            misses = locator.misses();
+        } finally {
+            composing = false;
+        }
+        if (indexedDuringCompose.stream().anyMatch(misses::contains)) queueIndexedRebuild();
 
         Set<String> diagnostics = new LinkedHashSet<>();
         for (CompileResult.MissingBase mb : result.missingBases()) {
@@ -458,6 +475,33 @@ public final class PatchManager implements PatchChangeListener {
         }
     }
 
+    @SuppressWarnings("rawtypes")
+    private void onAssetsLoaded(@Nonnull LoadedAssetsEvent event) {
+        if (!watchEnabled.get()) return;
+        var during = composing;
+        var wanted = misses;
+        var indexed = AssetTypeIndex.upstreamIndexed(event.getAssetClass(), event.getLoadedAssets().keySet(),
+                during ? key -> true : wanted::contains);
+        if (indexed.isEmpty()) return;
+        if (during) indexedDuringCompose.addAll(indexed);
+        if (indexed.stream().anyMatch(misses::contains)) queueIndexedRebuild();
+    }
+
+    private void queueIndexedRebuild() {
+        if (!indexedRebuildQueued.compareAndSet(false, true)) return;
+        try {
+            plugin.getTaskRegistry().schedule(this::rebuildIndexed, 0, TimeUnit.MILLISECONDS);
+        } catch (RejectedExecutionException | IllegalStateException e) {
+            indexedRebuildQueued.set(false);
+            LOGGER.at(Level.WARNING).withCause(e).log("[patcher] could not queue a rebuild for newly indexed assets");
+        }
+    }
+
+    private void rebuildIndexed() {
+        indexedRebuildQueued.set(false);
+        if (election.isActive() && watchEnabled.get()) rebuildAndApply("assetIndexed");
+    }
+
     private void restoreOrDrop(@Nonnull String target) {
         BaseResolver.ResolvedBase base = resolveBaseJson(target);
         if (base == null) {
@@ -468,7 +512,7 @@ public final class PatchManager implements PatchChangeListener {
     }
 
     private static boolean isReactiveReason(@Nonnull String reason) {
-        return reason.startsWith("baseEdit") || reason.startsWith("packRegister")
+        return reason.startsWith("baseEdit") || reason.startsWith("assetIndexed") || reason.startsWith("packRegister")
                 || reason.startsWith("packUnregister");
     }
 

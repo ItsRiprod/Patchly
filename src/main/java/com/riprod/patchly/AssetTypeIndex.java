@@ -15,15 +15,18 @@ import javax.annotation.Nullable;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 
 final class AssetTypeIndex implements AssetIndex {
     private final List<PatchSource> sources;
     private final Set<String> dependencies = ConcurrentHashMap.newKeySet();
+    private final Set<String> misses = ConcurrentHashMap.newKeySet();
     private final Map<AssetMap<?, ?>, Map<String, Map<?, Path>>> pathMaps = new ConcurrentHashMap<>();
 
     AssetTypeIndex(@Nonnull List<PatchSource> sources) {
@@ -36,9 +39,12 @@ final class AssetTypeIndex implements AssetIndex {
         if (ref.contains("/")) return PathUtil.recoverTargetExtension(ref);
         AssetStore<?, ?, ?> store = storeFor(fromTarget);
         if (store == null) return null;
-        dependencies.add(dependencyKey(store.getPath() + "|" + ref + store.getExtension()));
-        String existing = existingTarget(store, ref);
-        return existing != null ? existing : pendingPutTarget(store, ref);
+        var dependency = dependencyKey(store.getPath() + "|" + ref + store.getExtension());
+        dependencies.add(dependency);
+        var existing = existingTarget(store, ref);
+        var resolved = existing != null ? existing : pendingPutTarget(store, ref);
+        if (resolved == null) misses.add(dependency);
+        return resolved;
     }
 
     @Nonnull
@@ -55,16 +61,40 @@ final class AssetTypeIndex implements AssetIndex {
     }
 
     @Nonnull
+    Set<String> misses() {
+        return Set.copyOf(misses);
+    }
+
+    @Nonnull
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    static Set<String> upstreamIndexed(@Nonnull Class<?> assetClass, @Nonnull Set<?> keys,
+            @Nonnull Predicate<String> wanted) {
+        var store = AssetRegistry.getStoreMap().get(assetClass);
+        if (store == null || store.getPath() == null) return Set.of();
+        var prefix = store.getPath() + "|";
+        var ext = store.getExtension();
+        var indexed = new HashSet<String>();
+        for (var key : keys) {
+            var dependency = dependencyKey(prefix + key + ext);
+            if (wanted.test(dependency) && !candidatePacks(store.getAssetMap(), key).isEmpty()) indexed.add(dependency);
+        }
+        return indexed;
+    }
+
+    @Nonnull
     static String dependencyKey(@Nonnull String identity) {
         return identity.toLowerCase(Locale.ROOT);
     }
 
     @Nullable
     Path upstreamBasePath(@Nonnull String target) {
-        dependencies.add(dependencyKey(identityOf(target)));
+        var dependency = dependencyKey(identityOf(target));
+        dependencies.add(dependency);
         AssetStore<?, ?, ?> store = storeFor(target);
         Path identity = store == null ? null : upstreamPath(store, idOf(target, store.getExtension()));
-        return identity != null ? identity : mirrorBasePath(target);
+        var resolved = identity != null ? identity : mirrorBasePath(target);
+        if (resolved == null) misses.add(dependency);
+        return resolved;
     }
 
     @Nullable
